@@ -1,0 +1,12 @@
+[package]
+name = "fathom-capture"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+fathom-engine.workspace = true
+tokio.workspace = true
+
+# The `pcap` crate (Npcap bindings) is added in Phase 7 once live capture is implemented,
+# to avoid requiring the Npcap SDK to be installed just to build the workspace today.

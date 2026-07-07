@@ -1,0 +1,12 @@
+[package]
+name = "fathom-gui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+fathom-schema.workspace = true
+fathom-engine.workspace = true
+fathom-capture.workspace = true
+
+# egui/eframe are added in Phase 8 once the GUI is implemented.

@@ -1,0 +1,11 @@
+TPT Fathom (The Wireshark Successor)
+The Purpose: A memory-safe, highly extensible, and declarative network protocol analyzer and packet inspection engine.
+Why We Are Upgrading It: Wireshark’s C dissectors parse untrusted, malformed network packets. A single buffer overflow in a C dissector means a hacker can send a specifically crafted packet over the network and execute arbitrary code on the security analyst's machine. Furthermore, writing a new dissector in C takes days of boilerplate code.
+Target Tech Stack:
+Language: Rust
+Core Libraries: zerocopy (for zero-allocation binary parsing), tokio (for async packet capture), serde (for exporting packet data to JSON/YAML).
+Testing Tools: scapy (Python) to generate malicious/malformed packets for the AI to test against.
+The TPT AI + Knowledge Graph Strategy:
+The Interface: The AI ingests the C code for a specific protocol (e.g., HTTP/2 or SMB). It extracts the Protocol Hierarchy Graph, mapping exactly which bits and bytes correspond to which fields.
+The Generation: The AI uses this graph to write a Rust dissector using zerocopy. Because the graph defines the exact boundaries of the data, the AI automatically generates safe boundary checks.
+The Innovation: TPT Fathom introduces a "Declarative Schema" interface. The AI generates a simple YAML file representing the Knowledge Graph. The Rust engine compiles this YAML into a safe parser at runtime. Adding a new protocol now takes minutes, not days.

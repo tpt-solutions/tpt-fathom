@@ -1,0 +1,11 @@
+[package]
+name = "fathom-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+fathom-schema.workspace = true
+fathom-engine.workspace = true
+fathom-capture.workspace = true
+serde_json.workspace = true
