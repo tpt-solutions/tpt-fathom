@@ -1,0 +1,10 @@
+[package]
+name = "fathom-integration-tests"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dev-dependencies]
+fathom-schema.workspace = true
+fathom-engine.workspace = true

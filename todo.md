@@ -17,52 +17,77 @@ See `docs/SCHEMA.md` for the Declarative Schema format once written, and the pla
 
 ## Phase 1 — Declarative Schema format
 
-- [ ] Write `docs/SCHEMA.md`: field types, byte/bit offsets & lengths, endianness, fixed vs.
+- [x] Write `docs/SCHEMA.md`: field types, byte/bit offsets & lengths, endianness, fixed vs.
       variable-length fields, conditional/variant fields, nested/child protocol refs, checksums
-- [ ] `fathom-schema`: serde_yaml parser for the format
-- [ ] `fathom-schema`: schema validation (bounds consistency, dangling refs) at load time
-- [ ] Unit tests for schema parsing/validation
+- [x] `fathom-schema`: serde_yaml parser for the format
+- [x] `fathom-schema`: schema validation (bounds consistency, dangling refs) at load time
+- [x] Unit tests for schema parsing/validation
 
 ## Phase 2 — Core dissection engine
 
-- [ ] `fathom-engine`: zerocopy-based decode of schema + raw bytes -> field-value tree
-- [ ] Safe bounds checks — no panics/UB on truncated/malformed input
-- [ ] `serde`-based export of decoded tree to JSON/YAML
-- [ ] Unit tests for engine decode paths (happy path + truncated input)
+- [x] `fathom-engine`: zerocopy-based decode of schema + raw bytes -> field-value tree
+- [x] Safe bounds checks — no panics/UB on truncated/malformed input
+- [x] `serde`-based export of decoded tree to JSON/YAML
+- [x] Unit tests for engine decode paths (happy path + truncated input)
 
 ## Phase 3 — First protocol schemas (simple)
 
-- [ ] `schemas/ethernet.yaml`
-- [ ] `schemas/ipv4.yaml`
-- [ ] `schemas/tcp.yaml`
-- [ ] `schemas/udp.yaml`
-- [ ] `schemas/dns.yaml`
-- [ ] `tests/fixtures/`: sample pcaps for each of the above
-- [ ] `tests/integration/`: decode-correctness tests against fixtures
+- [x] `schemas/ethernet.yaml`
+- [x] `schemas/ipv4.yaml`
+- [x] `schemas/tcp.yaml`
+- [x] `schemas/udp.yaml`
+- [x] `schemas/dns.yaml`
+- [x] `tests/fixtures/`: sample raw-frame fixtures for each of the above (a real `.pcap`
+      fixture, `sample.pcap`, was added in Phase 4 once `fathom-capture` could read one)
+- [x] `tests/integration/`: decode-correctness tests against fixtures (`fathom-integration-tests` workspace crate)
 
 ## Phase 4 — CLI
 
-- [ ] `fathom-cli`: read `.pcap`/`.pcapng` file, decode each packet via engine + schemas
-- [ ] `fathom-cli`: print decoded tree and/or export JSON
+- [x] `fathom-cli`: read `.pcap`/`.pcapng` file, decode each packet via engine + schemas
+- [x] `fathom-cli`: print decoded tree and/or export JSON
 
 ## Phase 5 — Fuzz testing (manual)
 
-- [ ] `tools/fuzz`: scapy script generating malformed/truncated packets per protocol
-- [ ] Document manual run procedure against `fathom-cli`
-- [ ] Manually confirm zero panics/crashes across generated corpus
+- [x] `tools/fuzz`: script generating malformed/truncated packets per protocol (no scapy —
+      not installed in this environment; hand-built with `struct`, matching
+      `tests/fixtures/gen_fixtures.py`'s convention)
+- [x] Document manual run procedure against `fathom-cli`
+- [x] Manually confirm zero panics/crashes across generated corpus (894 packets, exit 0 in
+      both tree and `--json` modes, JSON parses cleanly — see `tools/fuzz/README.md`)
 
 ## Phase 6 — Complex protocol schemas
 
-- [ ] `schemas/http2.yaml` (framing, streams)
-- [ ] `schemas/smb.yaml` (versioned, complex structure)
-- [ ] Iterate on `docs/SCHEMA.md` / `fathom-schema` / `fathom-engine` for any gaps these surface
-- [ ] Fixtures + integration tests for HTTP/2 and SMB
+- [x] `schemas/http2.yaml` (frame header + DATA/HEADERS/PRIORITY/RST_STREAM/SETTINGS/
+      PUSH_PROMISE/PING/GOAWAY/WINDOW_UPDATE/CONTINUATION; single frame per `decode()` call)
+- [x] `schemas/smb.yaml` (64-byte header + NEGOTIATE/SESSION_SETUP/TREE_CONNECT bodies,
+      request/response disambiguated via `when:` on a shared flags bit; single, non-compound
+      message per `decode()` call)
+- [x] Iterate on `docs/SCHEMA.md` for gaps these surfaced: no runtime-condition repeat (HTTP/2
+      multi-frame buffers, SMB2 compounding), no self-describing variable-length encoding
+      (HPACK), no stateful/cross-message decode (HPACK dynamic table, SMB2 session/credit
+      state), `offset:` can't reference a runtime field, no UTF-16 string encoding — all
+      documented as known gaps/simplifications rather than implemented (see "Known gaps
+      surfaced by complex protocols" in `docs/SCHEMA.md`); no `fathom-schema`/`fathom-engine`
+      code changes were needed to express what's in scope
+- [x] Fixtures + integration tests for HTTP/2 and SMB (`tests/fixtures/gen_fixtures.py`,
+      `tests/integration/tests/http2_smb_fixtures.rs`)
 
 ## Phase 7 — Live capture
 
-- [ ] `fathom-capture`: pcap/pcapng file reading
-- [ ] `fathom-capture`: live capture via `pcap` crate + Npcap (Windows) + tokio async loop
-- [ ] `fathom-cli`: support live-interface capture, same decode path as file mode
+- [x] `fathom-capture`: pcap/pcapng file reading (done in Phase 4, via the pure-Rust
+      `pcap-file` crate — no Npcap/libpcap needed for file reading)
+- [x] `fathom-capture`: live capture via `pcap` crate + Npcap (Windows) + tokio async loop
+      (`src/live.rs`; `Capture::stream()` on a non-blocking handle -> `futures::Stream`).
+      Build-time only needs the Npcap SDK (`tools/fetch-npcap-sdk.ps1`, vendored under
+      `vendor/npcap-sdk/`, gitignored — see `vendor/README.md`); actually running live
+      capture needs the Npcap runtime installed separately. `wpcap.dll`/`Packet.dll` are
+      linked `/DELAYLOAD` (`.cargo/config.toml`) so file-mode decoding keeps working with no
+      Npcap install at all; `fathom-capture` also does its own `LoadLibrary` preflight before
+      any `pcap` call so a missing driver is a clean `CaptureError`, not a process crash from
+      the default delay-load failure hook.
+- [x] `fathom-cli`: support live-interface capture, same decode path as file mode
+      (`--interface <name>`, `--list-interfaces`; JSON mode streams JSON Lines instead of one
+      array, since a live capture has no fixed end)
 
 ## Phase 8 — GUI
 

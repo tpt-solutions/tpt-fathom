@@ -1,0 +1,276 @@
+protocol: SMB2
+description: >
+  SMB2/SMB3 (MS-SMB2) message: a fixed 64-byte header plus one command-specific body.
+  Simplification: this schema decodes exactly one, non-compound SMB2 message per decode()
+  call. Real SMB2 traffic frequently chains several messages back-to-back in one TCP segment
+  via each header's `next_command` field (an offset to the next header, forming a runtime
+  linked list whose length isn't known statically) — the Declarative Schema format has no
+  repeat construct driven by a runtime chain pointer, so `next_command` is decoded but not
+  followed; treat any bytes after this message's declared body as a separate message. On the
+  wire, variable-length trailing buffers (e.g. NEGOTIATE's dialect list, SESSION_SETUP's
+  security buffer) are addressed by an absolute byte offset from the start of the message,
+  but this format's `offset:` is a load-time constant, not a runtime field reference, so
+  those buffers are decoded by their declared length assuming they immediately follow the
+  fixed fields — true for well-formed messages from conforming implementations, not
+  guaranteed by the wire format itself. Filenames/paths are UTF-16LE on the wire; `string`
+  fields only support `utf8`/`ascii`, so they're exposed as opaque `bytes` instead (like
+  `dns.yaml`'s names). Request vs. response shape is disambiguated per-field with
+  `when: flags.server_to_redir`, so both directions of NEGOTIATE, SESSION_SETUP, and
+  TREE_CONNECT live in one `variant` case each; other commands are exposed as an opaque
+  `body` blob rather than modeled command-by-command.
+endianness: little
+fields:
+  - name: protocol_id
+    type: bytes
+    length: { bytes: 4 }
+  - name: structure_size
+    type: u16
+  - name: credit_charge
+    type: u16
+  - name: status
+    type: u32
+  - name: command
+    type: enum
+    base_type: u16
+    values:
+      0x0: NEGOTIATE
+      0x1: SESSION_SETUP
+      0x2: LOGOFF
+      0x3: TREE_CONNECT
+      0x4: TREE_DISCONNECT
+      0x5: CREATE
+      0x6: CLOSE
+      0x7: FLUSH
+      0x8: READ
+      0x9: WRITE
+      0xa: LOCK
+      0xb: IOCTL
+      0xc: CANCEL
+      0xd: ECHO
+      0xe: QUERY_DIRECTORY
+      0xf: CHANGE_NOTIFY
+      0x10: QUERY_INFO
+      0x11: SET_INFO
+      0x12: OPLOCK_BREAK
+    default: Unknown
+  - name: credits
+    type: u16
+  - name: flags
+    type: flags
+    length: { bytes: 4 }
+    bits:
+      - name: server_to_redir
+        bit: 0
+      - name: async_command
+        bit: 1
+      - name: related_operations
+        bit: 2
+      - name: signed
+        bit: 3
+      - name: priority
+        bits: [4, 6]
+      - name: dfs_operation
+        bit: 28
+      - name: replay_operation
+        bit: 29
+  - name: next_command
+    type: u32
+  - name: message_id
+    type: u64
+  - name: async_id
+    type: u64
+    when: { field: flags.async_command, equals: true }
+  - name: reserved
+    type: u32
+    when: { field: flags.async_command, equals: false }
+  - name: tree_id
+    type: u32
+    when: { field: flags.async_command, equals: false }
+  - name: session_id
+    type: u64
+  - name: signature
+    type: bytes
+    length: { bytes: 16 }
+  - name: body
+    type: variant
+    on: command
+    cases:
+      NEGOTIATE:
+        fields:
+          - name: dialect_count
+            type: u16
+            when: { field: flags.server_to_redir, equals: false }
+          - name: security_mode
+            type: flags
+            length: { bytes: 2 }
+            bits:
+              - name: signing_enabled
+                bit: 0
+              - name: signing_required
+                bit: 1
+          - name: reserved
+            type: u16
+            when: { field: flags.server_to_redir, equals: false }
+          - name: dialect_revision
+            type: enum
+            base_type: u16
+            when: { field: flags.server_to_redir, equals: true }
+            values:
+              0x202: "2.0.2"
+              0x210: "2.1"
+              0x222: "2.2.2"
+              0x224: "2.2.4"
+              0x300: "3.0"
+              0x302: "3.0.2"
+              0x310: "3.1.0"
+              0x311: "3.1.1"
+              0x2ff: WILDCARD
+            default: Unknown
+          - name: reserved_or_context_count
+            type: u16
+            when: { field: flags.server_to_redir, equals: true }
+          - name: server_guid
+            type: bytes
+            length: { bytes: 16 }
+            when: { field: flags.server_to_redir, equals: true }
+          - name: capabilities
+            type: flags
+            length: { bytes: 4 }
+            bits:
+              - name: dfs
+                bit: 0
+              - name: leasing
+                bit: 1
+              - name: large_mtu
+                bit: 2
+              - name: multi_channel
+                bit: 3
+              - name: persistent_handles
+                bit: 4
+              - name: directory_leasing
+                bit: 5
+              - name: encryption
+                bit: 6
+          - name: client_guid
+            type: bytes
+            length: { bytes: 16 }
+            when: { field: flags.server_to_redir, equals: false }
+          - name: max_transact_size
+            type: u32
+            when: { field: flags.server_to_redir, equals: true }
+          - name: max_read_size
+            type: u32
+            when: { field: flags.server_to_redir, equals: true }
+          - name: max_write_size
+            type: u32
+            when: { field: flags.server_to_redir, equals: true }
+          - name: client_start_time
+            type: u64
+            when: { field: flags.server_to_redir, equals: false }
+          - name: system_time
+            type: u64
+            when: { field: flags.server_to_redir, equals: true }
+          - name: server_start_time
+            type: u64
+            when: { field: flags.server_to_redir, equals: true }
+          - name: security_buffer_offset
+            type: u16
+            when: { field: flags.server_to_redir, equals: true }
+          - name: security_buffer_length
+            type: u16
+            when: { field: flags.server_to_redir, equals: true }
+          - name: reserved2
+            type: u32
+            when: { field: flags.server_to_redir, equals: true }
+          - name: security_buffer
+            type: bytes
+            length: { length_ref: body.security_buffer_length }
+            when: { field: flags.server_to_redir, equals: true }
+          - name: dialects
+            type: array
+            when: { field: flags.server_to_redir, equals: false }
+            element:
+              type: u16
+            repeat:
+              count_ref: body.dialect_count
+      SESSION_SETUP:
+        fields:
+          - name: flags_or_response_flags
+            type: u8
+          - name: security_mode
+            type: flags
+            length: { bytes: 1 }
+            when: { field: flags.server_to_redir, equals: false }
+            bits:
+              - name: signing_enabled
+                bit: 0
+              - name: signing_required
+                bit: 1
+          - name: session_flags
+            type: flags
+            length: { bytes: 2 }
+            when: { field: flags.server_to_redir, equals: true }
+            bits:
+              - name: is_guest
+                bit: 0
+              - name: is_null
+                bit: 1
+              - name: encrypt_data
+                bit: 2
+          - name: capabilities
+            type: u32
+            when: { field: flags.server_to_redir, equals: false }
+          - name: channel
+            type: u32
+            when: { field: flags.server_to_redir, equals: false }
+          - name: security_buffer_offset
+            type: u16
+          - name: security_buffer_length
+            type: u16
+          - name: previous_session_id
+            type: u64
+            when: { field: flags.server_to_redir, equals: false }
+          - name: security_buffer
+            type: bytes
+            length: { length_ref: body.security_buffer_length }
+      TREE_CONNECT:
+        fields:
+          - name: reserved_or_flags
+            type: u16
+            when: { field: flags.server_to_redir, equals: false }
+          - name: path_offset
+            type: u16
+            when: { field: flags.server_to_redir, equals: false }
+          - name: path_length
+            type: u16
+            when: { field: flags.server_to_redir, equals: false }
+          - name: share_type
+            type: enum
+            base_type: u8
+            when: { field: flags.server_to_redir, equals: true }
+            values:
+              0x1: DISK
+              0x2: PIPE
+              0x3: PRINT
+            default: Unknown
+          - name: reserved
+            type: u8
+            when: { field: flags.server_to_redir, equals: true }
+          - name: share_flags
+            type: u32
+            when: { field: flags.server_to_redir, equals: true }
+          - name: capabilities
+            type: u32
+            when: { field: flags.server_to_redir, equals: true }
+          - name: maximal_access
+            type: u32
+            when: { field: flags.server_to_redir, equals: true }
+          - name: path
+            type: bytes
+            length: { length_ref: body.path_length }
+            when: { field: flags.server_to_redir, equals: false }
+    default:
+      fields:
+        - name: body
+          type: bytes
+          length: { bytes: until_end }

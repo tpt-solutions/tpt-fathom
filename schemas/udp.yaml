@@ -1,0 +1,22 @@
+protocol: UDP
+description: >
+  User Datagram Protocol. `checksum` validation needs the IPv4/IPv6 pseudo-header, which
+  this engine doesn't build yet, so it is decoded but not verified (see `tcp.yaml`).
+fields:
+  - name: src_port
+    type: u16
+  - name: dst_port
+    type: u16
+  - name: length
+    type: u16
+  - name: checksum
+    type: u16
+    validate:
+      algorithm: internet_checksum
+      over:
+        from: { field: src_port }
+        to: { field: checksum, exclusive: true }
+      pseudo_header: ipv4_tcp_udp
+  - name: payload
+    type: bytes
+    length: { length_ref: length, length_adjust: -8 }

@@ -3,3 +3,8 @@
 *.pyc
 .venv/
 .env
+
+# Npcap SDK (headers + import libs, needed only to *link* fathom-capture on Windows).
+# Not redistributed in this repo (Npcap's SDK license restricts redistribution) — fetched
+# on demand by tools/fetch-npcap-sdk.ps1. See vendor/README.md.
+/vendor/npcap-sdk/

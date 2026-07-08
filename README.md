@@ -31,6 +31,19 @@ Early scaffolding — see [`todo.md`](todo.md) for the full build-out checklist 
 - `tools/fuzz` — scapy-based malformed-packet generator for manual robustness testing
 - `tests/` — pcap fixtures and integration tests
 
+## Building (Windows)
+
+`fathom-capture`'s live-capture support links against the Npcap SDK. Before building, fetch it
+once (headers + import libs only, ~1 MB, no admin rights needed):
+
+```
+pwsh tools/fetch-npcap-sdk.ps1
+```
+
+This is build-time only. Plain file-mode decoding (`fathom-cli capture.pcap`) works with
+nothing else installed; `--interface`/`--list-interfaces` additionally need the Npcap
+*runtime* installed (https://npcap.com/#download) to actually run.
+
 ## Tech stack
 
 Rust, `zerocopy`, `tokio`, `serde`, `egui`, `pcap` (Npcap on Windows); Python + `scapy` for

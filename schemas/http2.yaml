@@ -1,0 +1,199 @@
+protocol: HTTP2
+description: >
+  HTTP/2 (RFC 7540) frame. Simplification: this schema decodes exactly one frame per
+  decode() call — the 9-byte frame header plus that frame's own `length`-byte payload — and
+  does not reassemble a byte stream containing several back-to-back frames, since
+  fathom-engine's decode() is stateless/single-buffer and the Declarative Schema format has
+  no runtime-condition repeat construct (only `count`/`count_ref`/`until: end_of_field`, all
+  known up front) to express "keep reading frames until the buffer runs out". HEADERS/
+  PUSH_PROMISE/CONTINUATION frames carry an HPACK-compressed header block; HPACK's dynamic
+  table and prefix-coded integers/Huffman strings have no analog in this declarative,
+  length-based format, so the header block (and any trailing padding, when PADDED is set) is
+  exposed as opaque `header_block_fragment` bytes rather than decompressed — the same
+  approach `dns.yaml` takes for compressed label pointers. The `flags` byte's bit meanings
+  are frame-type-dependent per RFC 7540 (e.g. bit 0 is END_STREAM for DATA/HEADERS but ACK
+  for SETTINGS/PING); only the bits this schema branches on are named.
+endianness: big
+fields:
+  - name: length
+    type: u32
+    length: { bits: 24 }
+  - name: frame_type
+    type: enum
+    base_type: u8
+    values:
+      0x0: DATA
+      0x1: HEADERS
+      0x2: PRIORITY
+      0x3: RST_STREAM
+      0x4: SETTINGS
+      0x5: PUSH_PROMISE
+      0x6: PING
+      0x7: GOAWAY
+      0x8: WINDOW_UPDATE
+      0x9: CONTINUATION
+    default: Unknown
+  - name: flags
+    type: flags
+    length: { bytes: 1 }
+    bits:
+      - name: end_stream_or_ack
+        bit: 0
+      - name: end_headers
+        bit: 2
+      - name: padded
+        bit: 3
+      - name: priority
+        bit: 5
+  - name: stream_identifier
+    type: flags
+    length: { bytes: 4 }
+    bits:
+      - name: reserved
+        bit: 31
+      - name: id
+        bits: [0, 30]
+  - name: payload
+    type: variant
+    on: frame_type
+    cases:
+      DATA:
+        fields:
+          - name: pad_length
+            type: u8
+            when: { field: flags.padded, equals: true }
+          - name: data
+            type: bytes
+            length: { bytes: until_end }
+      HEADERS:
+        fields:
+          - name: pad_length
+            type: u8
+            when: { field: flags.padded, equals: true }
+          - name: stream_dependency
+            type: flags
+            length: { bytes: 4 }
+            when: { field: flags.priority, equals: true }
+            bits:
+              - name: exclusive
+                bit: 31
+              - name: dependency
+                bits: [0, 30]
+          - name: weight
+            type: u8
+            when: { field: flags.priority, equals: true }
+          - name: header_block_fragment
+            type: bytes
+            length: { bytes: until_end }
+      PRIORITY:
+        fields:
+          - name: stream_dependency
+            type: flags
+            length: { bytes: 4 }
+            bits:
+              - name: exclusive
+                bit: 31
+              - name: dependency
+                bits: [0, 30]
+          - name: weight
+            type: u8
+      RST_STREAM:
+        fields:
+          - name: error_code
+            type: enum
+            base_type: u32
+            values:
+              0x0: NO_ERROR
+              0x1: PROTOCOL_ERROR
+              0x2: INTERNAL_ERROR
+              0x3: FLOW_CONTROL_ERROR
+              0x4: SETTINGS_TIMEOUT
+              0x5: STREAM_CLOSED
+              0x6: FRAME_SIZE_ERROR
+              0x7: REFUSED_STREAM
+              0x8: CANCEL
+              0x9: COMPRESSION_ERROR
+              0xa: CONNECT_ERROR
+              0xb: ENHANCE_YOUR_CALM
+              0xc: INADEQUATE_SECURITY
+              0xd: HTTP_1_1_REQUIRED
+            default: Unknown
+      SETTINGS:
+        fields:
+          - name: settings
+            type: array
+            length: { length_ref: length }
+            element:
+              type: struct
+              fields:
+                - name: identifier
+                  type: enum
+                  base_type: u16
+                  values:
+                    0x1: HEADER_TABLE_SIZE
+                    0x2: ENABLE_PUSH
+                    0x3: MAX_CONCURRENT_STREAMS
+                    0x4: INITIAL_WINDOW_SIZE
+                    0x5: MAX_FRAME_SIZE
+                    0x6: MAX_HEADER_LIST_SIZE
+                  default: Unknown
+                - name: value
+                  type: u32
+            repeat:
+              until: end_of_field
+      PUSH_PROMISE:
+        fields:
+          - name: pad_length
+            type: u8
+            when: { field: flags.padded, equals: true }
+          - name: promised_stream
+            type: flags
+            length: { bytes: 4 }
+            bits:
+              - name: reserved
+                bit: 31
+              - name: id
+                bits: [0, 30]
+          - name: header_block_fragment
+            type: bytes
+            length: { bytes: until_end }
+      PING:
+        fields:
+          - name: opaque_data
+            type: bytes
+            length: { bytes: 8 }
+      GOAWAY:
+        fields:
+          - name: last_stream_id
+            type: flags
+            length: { bytes: 4 }
+            bits:
+              - name: reserved
+                bit: 31
+              - name: id
+                bits: [0, 30]
+          - name: error_code
+            type: u32
+          - name: additional_debug_data
+            type: bytes
+            length: { bytes: until_end }
+      WINDOW_UPDATE:
+        fields:
+          - name: window_size_increment
+            type: flags
+            length: { bytes: 4 }
+            bits:
+              - name: reserved
+                bit: 31
+              - name: increment
+                bits: [0, 30]
+      CONTINUATION:
+        fields:
+          - name: header_block_fragment
+            type: bytes
+            length: { bytes: until_end }
+    default:
+      fields:
+        - name: raw
+          type: bytes
+          length: { length_ref: length }

@@ -1,0 +1,42 @@
+protocol: DNS
+description: >
+  Domain Name System message header. Simplification: question/answer/authority/additional
+  records use length-prefixed label sequences (and compression pointers back into earlier
+  message bytes), which needs a sentinel-terminated repeat the Declarative Schema format
+  doesn't have yet (`array.repeat` only supports `count`/`count_ref`/`until: end_of_field`,
+  all length-driven, not value-driven). This schema decodes the fixed 12-byte header and
+  exposes the record section as opaque `body` bytes rather than parsing names/records.
+fields:
+  - name: transaction_id
+    type: u16
+  - name: flags
+    type: flags
+    length: { bytes: 2 }
+    bits:
+      - name: qr
+        bit: 15
+      - name: opcode
+        bits: [11, 14]
+      - name: authoritative_answer
+        bit: 10
+      - name: truncated
+        bit: 9
+      - name: recursion_desired
+        bit: 8
+      - name: recursion_available
+        bit: 7
+      - name: z
+        bits: [4, 6]
+      - name: rcode
+        bits: [0, 3]
+  - name: question_count
+    type: u16
+  - name: answer_count
+    type: u16
+  - name: authority_count
+    type: u16
+  - name: additional_count
+    type: u16
+  - name: body
+    type: bytes
+    length: { bytes: until_end }

@@ -17,6 +17,8 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      - name: Install libpcap (for fathom-capture's `pcap` crate)
+        run: sudo apt-get update && sudo apt-get install -y libpcap-dev
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Clippy

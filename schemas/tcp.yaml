@@ -1,0 +1,58 @@
+protocol: TCP
+description: >
+  Transmission Control Protocol. Simplification: like `ipv4.yaml`, `data_offset` (header
+  length in 32-bit words) can't be turned into a byte count without multiplication, so TCP
+  options aren't parsed separately — `payload` is everything left in the frame after the
+  fixed 20-byte header. `checksum` validation needs the IPv4/IPv6 pseudo-header, which this
+  engine doesn't build yet (see `fathom-engine`'s `validate.pseudo_header` handling), so it
+  is decoded but not verified.
+fields:
+  - name: src_port
+    type: u16
+  - name: dst_port
+    type: u16
+  - name: sequence_number
+    type: u32
+  - name: ack_number
+    type: u32
+  - name: offset_flags
+    type: flags
+    length: { bytes: 2 }
+    bits:
+      - name: data_offset
+        bits: [12, 15]
+      - name: reserved
+        bits: [9, 11]
+      - name: ns
+        bit: 8
+      - name: cwr
+        bit: 7
+      - name: ece
+        bit: 6
+      - name: urg
+        bit: 5
+      - name: ack
+        bit: 4
+      - name: psh
+        bit: 3
+      - name: rst
+        bit: 2
+      - name: syn
+        bit: 1
+      - name: fin
+        bit: 0
+  - name: window_size
+    type: u16
+  - name: checksum
+    type: u16
+    validate:
+      algorithm: internet_checksum
+      over:
+        from: { field: src_port }
+        to: { field: checksum, exclusive: true }
+      pseudo_header: ipv4_tcp_udp
+  - name: urgent_pointer
+    type: u16
+  - name: payload
+    type: bytes
+    length: { bytes: until_end }

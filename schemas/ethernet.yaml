@@ -1,0 +1,24 @@
+protocol: Ethernet
+description: "Ethernet II framing (DIX), no 802.1Q tags"
+fields:
+  - name: dst_mac
+    type: bytes
+    length: { bytes: 6 }
+  - name: src_mac
+    type: bytes
+    length: { bytes: 6 }
+  - name: ether_type
+    type: enum
+    base_type: u16
+    values:
+      0x0800: IPv4
+      0x0806: ARP
+      0x86DD: IPv6
+  - name: payload
+    type: protocol_ref
+    length: { bytes: until_end }
+    dispatch:
+      on: ether_type
+      map:
+        IPv4: ipv4
+      default: raw

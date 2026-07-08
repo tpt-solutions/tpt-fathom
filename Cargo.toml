@@ -6,6 +6,7 @@ members = [
     "crates/fathom-capture",
     "crates/fathom-cli",
     "crates/fathom-gui",
+    "tests/integration",
 ]
 
 [workspace.package]
@@ -21,5 +22,7 @@ fathom-capture = { path = "crates/fathom-capture" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml = "0.9"
+thiserror = "2"
 zerocopy = { version = "0.8", features = ["derive"] }
 tokio = { version = "1", features = ["full"] }
+futures = "0.3"

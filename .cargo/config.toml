@@ -1,0 +1,25 @@
+# Points the MSVC linker at the vendored Npcap SDK import libs (wpcap.lib/Packet.lib) so
+# `fathom-capture`'s `pcap` crate dependency links without a system-wide Npcap SDK install.
+# See vendor/npcap-sdk/README.md. This is build-time only — running live capture still
+# needs the Npcap *runtime* (driver + wpcap.dll) installed separately.
+#
+# wpcap.dll/Packet.dll are also marked /DELAYLOAD: without it, the OS loader would resolve
+# every import at process startup and refuse to even launch fathom-cli.exe/fathom-gui.exe when
+# Npcap isn't installed — including for plain file-mode decoding, which never touches pcap.
+# Delay-loading defers resolution to the first actual call into wpcap.dll/Packet.dll (i.e. the
+# first live-capture call), so everything else keeps working with no Npcap runtime present.
+[target.x86_64-pc-windows-msvc]
+rustflags = [
+    "-L", "vendor/npcap-sdk/Lib/x64",
+    "-C", "link-arg=/DELAYLOAD:wpcap.dll",
+    "-C", "link-arg=/DELAYLOAD:Packet.dll",
+    "-C", "link-arg=delayimp.lib",
+]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = [
+    "-L", "vendor/npcap-sdk/Lib/ARM64",
+    "-C", "link-arg=/DELAYLOAD:wpcap.dll",
+    "-C", "link-arg=/DELAYLOAD:Packet.dll",
+    "-C", "link-arg=delayimp.lib",
+]

@@ -1,0 +1,66 @@
+protocol: IPv4
+description: >
+  Internet Protocol version 4. Simplification: the Declarative Schema format has no
+  multiplication operator, so a dynamic `options` length (IHL is in 32-bit words) can't be
+  derived from `total_length`/`length_ref` alone. This schema therefore does not parse
+  `options` separately from the payload when IHL > 5 — `payload` is simply
+  `total_length - 20` bytes handed to the next dissector. Well-formed packets without
+  options (the overwhelming majority) decode fully correctly.
+fields:
+  - name: version_ihl
+    type: flags
+    length: { bytes: 1 }
+    bits:
+      - name: version
+        bits: [4, 7]
+      - name: ihl
+        bits: [0, 3]
+  - name: dscp_ecn
+    type: u8
+  - name: total_length
+    type: u16
+  - name: identification
+    type: u16
+  - name: flags_fragment
+    type: flags
+    length: { bytes: 2 }
+    bits:
+      - name: reserved
+        bit: 15
+      - name: dont_fragment
+        bit: 14
+      - name: more_fragments
+        bit: 13
+      - name: fragment_offset
+        bits: [0, 12]
+  - name: ttl
+    type: u8
+  - name: protocol
+    type: enum
+    base_type: u8
+    values:
+      1: ICMP
+      6: TCP
+      17: UDP
+  - name: checksum
+    type: u16
+    validate:
+      algorithm: internet_checksum
+      over:
+        from: { field: version_ihl }
+        to: { field: checksum, exclusive: true }
+  - name: src_addr
+    type: bytes
+    length: { bytes: 4 }
+  - name: dst_addr
+    type: bytes
+    length: { bytes: 4 }
+  - name: payload
+    type: protocol_ref
+    length: { length_ref: total_length, length_adjust: -20 }
+    dispatch:
+      on: protocol
+      map:
+        TCP: tcp
+        UDP: udp
+      default: raw
