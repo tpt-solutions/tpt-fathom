@@ -8,5 +8,9 @@ license.workspace = true
 fathom-schema.workspace = true
 fathom-engine.workspace = true
 fathom-capture.workspace = true
-
-# egui/eframe are added in Phase 8 once the GUI is implemented.
+tokio.workspace = true
+futures.workspace = true
+eframe = "0.35"
+egui = "0.35"
+egui_extras = "0.35"
+rfd = "0.17"
