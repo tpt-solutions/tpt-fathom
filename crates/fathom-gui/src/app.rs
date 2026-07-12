@@ -87,7 +87,11 @@ impl FathomApp {
                 self.packets = packets.into_iter().map(|p| self.decode_packet(p)).collect();
                 self.selected_packet = None;
                 self.selected_range = None;
-                self.status = format!("Loaded {} packet(s) from {}", self.packets.len(), path.display());
+                self.status = format!(
+                    "Loaded {} packet(s) from {}",
+                    self.packets.len(),
+                    path.display()
+                );
             }
             Err(e) => {
                 self.status = format!("Failed to open '{}': {e}", path.display());
@@ -285,7 +289,10 @@ impl FathomApp {
                             .map(|range| offset >= range.start && offset < range.end)
                             .unwrap_or(false);
                         if is_highlighted {
-                            ui.colored_label(egui::Color32::BLACK, egui::RichText::new(text).background_color(egui::Color32::YELLOW));
+                            ui.colored_label(
+                                egui::Color32::BLACK,
+                                egui::RichText::new(text).background_color(egui::Color32::YELLOW),
+                            );
                         } else {
                             ui.label(text);
                         }
@@ -313,7 +320,10 @@ impl FathomApp {
 fn field_tree_node(ui: &mut egui::Ui, field: &DecodedField, clicked_range: &mut Option<ByteRange>) {
     let byte_range = ByteRange {
         start: (field.bit_offset / 8) as usize,
-        end: field.bit_offset.div_ceil(8).max((field.bit_offset + field.bit_length).div_ceil(8)) as usize,
+        end: field
+            .bit_offset
+            .div_ceil(8)
+            .max((field.bit_offset + field.bit_length).div_ceil(8)) as usize,
     };
 
     match &field.value {
@@ -386,7 +396,10 @@ fn leaf_value_text(
         FieldValue::String { value } => format!("{value:?}"),
         FieldValue::Enum { raw, name } => format!("{name} ({raw})"),
         FieldValue::Raw { schema_hint, hex } => {
-            format!("raw ({}) 0x{hex}", schema_hint.as_deref().unwrap_or("unknown"))
+            format!(
+                "raw ({}) 0x{hex}",
+                schema_hint.as_deref().unwrap_or("unknown")
+            )
         }
         _ => unreachable!("containers are handled before leaf_value_text is called"),
     };
@@ -418,14 +431,14 @@ impl eframe::App for FathomApp {
 
         egui::Panel::top("packet_list")
             .resizable(true)
-            .default_outer_size(default_list_height)
+            .default_size(default_list_height)
             .show(ui, |ui| {
                 self.packet_list(ui);
             });
 
         egui::Panel::right("field_tree")
             .resizable(true)
-            .default_outer_size(420.0)
+            .default_size(420.0)
             .show(ui, |ui| {
                 ui.heading("Fields");
                 self.field_tree(ui);

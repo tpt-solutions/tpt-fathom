@@ -91,20 +91,32 @@ See `docs/SCHEMA.md` for the Declarative Schema format once written, and the pla
 
 ## Phase 8 — GUI
 
-- [ ] `fathom-gui`: egui app skeleton
-- [ ] Packet list view
-- [ ] Hex dump pane
-- [ ] Field-tree detail pane synced to selection
-- [ ] Open pcap file action
-- [ ] Start/stop live capture action
+- [x] `fathom-gui`: egui app skeleton (`eframe`/`egui` 0.35, `egui_extras` for the table
+      widget, `rfd` for the native file-open dialog)
+- [x] Packet list view (`egui_extras::TableBuilder`: #, time, length, protocol-chain summary
+      derived by walking `protocol_ref`/`raw` nodes in the decoded tree)
+- [x] Hex dump pane (16 bytes/row, offset + hex + ASCII, highlights the byte range of the
+      selected field)
+- [x] Field-tree detail pane synced to selection (recursive `CollapsingHeader`s over
+      `DecodedField`; clicking a leaf sets the highlighted byte range in the hex pane)
+- [x] Open pcap file action (`rfd::FileDialog`, decodes every packet via the same
+      `ethernet_schema()` + dispatch `SchemaRegistry` path as `fathom-cli`)
+- [x] Start/stop live capture action (interface-picker window; capture runs on a background
+      thread with its own single-threaded tokio runtime, forwarding decoded frames to the UI
+      thread over an `mpsc` channel and waking it via `egui::Context::request_repaint`)
 
 ## Phase 9 — AI schema-extraction tool
 
-- [ ] `tools/ai-extractor`: Python + Claude API tool
-- [ ] Input: protocol spec (RFC text) — explicitly not Wireshark C source (GPL vs. Apache-2.0)
-- [ ] Prompt: extract Protocol Hierarchy Graph from spec text
-- [ ] Output: draft YAML schema conforming to `docs/SCHEMA.md`
-- [ ] Document human-review step before merging generated schema into `schemas/`
+- [x] `tools/ai-extractor`: Python tool, stdlib-only, supporting Claude API (Anthropic),
+      OpenRouter, and Ollama (local) as pluggable providers (`providers.py`, `--provider`)
+- [x] Input: protocol spec (RFC text) — explicitly not Wireshark C source (GPL vs. Apache-2.0)
+- [x] Prompt: extract Protocol Hierarchy Graph from spec text (`extract.py` stage 1 ->
+      `output/<schema-name>.hierarchy.json`, `prompts.py`)
+- [x] Output: draft YAML schema conforming to `docs/SCHEMA.md` (stage 2, using
+      `docs/SCHEMA.md` + `schemas/ipv4.yaml` as style reference -> `output/<schema-name>.yaml`)
+- [x] Document human-review step before merging generated schema into `schemas/`
+      (`tools/ai-extractor/README.md` "Human review" section); draft output is gitignored
+      and never written directly into `schemas/`
 
 ## Phase 10 — Docs & polish
 
