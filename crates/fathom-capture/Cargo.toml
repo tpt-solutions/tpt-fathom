@@ -1,8 +1,12 @@
 [package]
 name = "fathom-capture"
+description = "Pure-Rust pcap/pcapng file reading and Npcap/libpcap-based live packet capture"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+keywords = ["pcap", "pcapng", "capture", "npcap"]
+categories = ["network-programming"]
 
 [dependencies]
 fathom-engine.workspace = true

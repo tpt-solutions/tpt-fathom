@@ -1,0 +1,14 @@
+name: Release
+
+on:
+  schedule:
+    - cron: "0 0 1 */2 *"
+  workflow_dispatch:
+
+jobs:
+  release:
+    uses: tpt-solutions/.github/.github/workflows/release.yml@main
+    secrets: inherit
+    permissions:
+      contents: write
+      pull-requests: write

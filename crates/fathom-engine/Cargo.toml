@@ -1,8 +1,12 @@
 [package]
 name = "fathom-engine"
+description = "Panic-free, zerocopy-based engine that decodes packet bytes against a validated Declarative Schema"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+keywords = ["packet", "dissector", "zerocopy", "protocol"]
+categories = ["parsing", "network-programming"]
 
 [dependencies]
 fathom-schema.workspace = true

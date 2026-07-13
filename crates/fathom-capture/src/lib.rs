@@ -3,7 +3,18 @@
 //!
 //! File reading uses `pcap-file` (a pure-Rust parser, no Npcap/libpcap install needed). Live
 //! capture uses the `pcap` crate, which links against libpcap (Linux/macOS) or the Npcap SDK
-//! (Windows, see `vendor/README.md`) and needs the corresponding runtime installed to run.
+//! (Windows) and needs the corresponding runtime installed to run.
+//!
+//! ## Windows: linking against the Npcap SDK
+//!
+//! On Windows, the `pcap` crate needs `wpcap.lib`/`Packet.lib` from the [Npcap
+//! SDK](https://npcap.com/#download) to link, at build time only. Inside this workspace that's
+//! satisfied by the vendored copy under `vendor/npcap-sdk/` plus the linker search path set in
+//! the workspace's `.cargo/config.toml` — neither of which is visible to a downstream crate
+//! depending on `fathom-capture` from crates.io. Consumers building on Windows must download the
+//! Npcap SDK themselves and point the linker at it, e.g. via a `.cargo/config.toml` `rustflags`
+//! entry (`-L <path-to-sdk>/Lib/x64`) or the `LIB` environment variable. Running live capture
+//! additionally requires the Npcap *runtime* (driver + `wpcap.dll`) installed separately.
 
 mod live;
 

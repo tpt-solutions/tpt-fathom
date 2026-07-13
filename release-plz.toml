@@ -1,0 +1,9 @@
+[workspace]
+
+[[package]]
+name = "fathom-cli"
+release = false
+
+[[package]]
+name = "fathom-gui"
+release = false

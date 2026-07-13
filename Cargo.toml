@@ -13,12 +13,12 @@ members = [
 version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
-repository = "https://github.com/PLACEHOLDER/tpt-fathom"
+repository = "https://github.com/tpt-solutions/tpt-fathom"
 
 [workspace.dependencies]
-fathom-schema = { path = "crates/fathom-schema" }
-fathom-engine = { path = "crates/fathom-engine" }
-fathom-capture = { path = "crates/fathom-capture" }
+fathom-schema = { path = "crates/fathom-schema", version = "0.1.0" }
+fathom-engine = { path = "crates/fathom-engine", version = "0.1.0" }
+fathom-capture = { path = "crates/fathom-capture", version = "0.1.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml = "0.9"
