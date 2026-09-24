@@ -1,0 +1,44 @@
+name: Bug report
+description: Crash, misdecode, wrong field values, or broken docs/CLI/GUI behavior
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. For **security** issues (panic/UB on hostile input), follow
+        [SECURITY.md](../SECURITY.md) instead of filing publicly.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Expected vs actual. Paste CLI output or a screenshot of the GUI.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Reproduction steps
+      description: Commands, capture file, schema involved.
+      placeholder: |
+        1. fathom-cli fixture.pcap --json
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: capture
+    attributes:
+      label: Capture sample (optional)
+      description: Minimal .pcap/.pcapng or raw hex bytes. Redact addresses if needed.
+  - type: input
+    id: version
+    attributes:
+      label: Version / commit
+      placeholder: fathom-cli --version  (or git rev-parse --short HEAD)
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: OS and Rust version (if building from source)
+      placeholder: Windows 11 / rustc 1.85.0

@@ -1,6 +1,6 @@
 # Points the MSVC linker at the vendored Npcap SDK import libs (wpcap.lib/Packet.lib) so
 # `fathom-capture`'s `pcap` crate dependency links without a system-wide Npcap SDK install.
-# See vendor/npcap-sdk/README.md. This is build-time only — running live capture still
+# See vendor/README.md. This is build-time only - running live capture still
 # needs the Npcap *runtime* (driver + wpcap.dll) installed separately.
 #
 # wpcap.dll/Packet.dll are also marked /DELAYLOAD: without it, the OS loader would resolve

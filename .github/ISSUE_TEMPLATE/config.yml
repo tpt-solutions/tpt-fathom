@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/tpt-solutions/tpt-fathom/security/advisories/new
+    about: Report security issues privately (see SECURITY.md) — not a public issue.
+  - name: Usage question
+    url: https://github.com/tpt-solutions/tpt-fathom/discussions
+    about: Ask how to use Fathom (open a Discussion if enabled; otherwise a regular issue).

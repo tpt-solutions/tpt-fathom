@@ -1,0 +1,16 @@
+[package]
+name = "fathom-bundled"
+description = "Compile-time bundled TPT Fathom protocol schemas and the shared CLI/GUI dispatch registry"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "../../README.md"
+rust-version.workspace = true
+publish = false
+keywords = ["packet", "dissector", "schema", "protocol"]
+categories = ["parsing", "network-programming"]
+
+[dependencies]
+fathom-schema.workspace = true
+fathom-engine.workspace = true

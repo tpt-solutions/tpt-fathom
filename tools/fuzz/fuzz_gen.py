@@ -103,10 +103,88 @@ def build_ethernet_ipv4_dns() -> bytes:
     return ethernet_header(0x0800) + ip
 
 
+def http2_frame(length: int, frame_type: int, flags: int, stream_id: int, payload: bytes) -> bytes:
+    header = struct.pack("!I", length)[1:] + struct.pack("!BB", frame_type, flags)
+    header += struct.pack("!I", stream_id & 0x7FFFFFFF)
+    return header + payload
+
+
+def build_ethernet_ipv4_tcp_http2() -> bytes:
+    # Cleartext HTTP/2 SETTINGS frame over TCP (port 443, though real traffic is TLS).
+    payload = struct.pack("!HI", 0x1, 4096) + struct.pack("!HI", 0x2, 0)
+    frame = http2_frame(len(payload), 0x4, 0x00, 0, payload)
+    tcp = tcp_header(51000, 443) + frame
+    ip = ipv4_header(6, 20 + len(tcp), bytes([10, 0, 0, 7]), bytes([10, 0, 0, 8])) + tcp
+    return ethernet_header(0x0800) + ip
+
+
+def smb2_header(command: int, is_response: bool, message_id: int = 1) -> bytes:
+    protocol_id = b"\xfeSMB"
+    structure_size = 64
+    credit_charge = 1
+    credits = 1
+    flags = 0x00000001 if is_response else 0x00000000
+    status = 0
+    next_command = 0
+    header = struct.pack("<4sHHI", protocol_id, structure_size, credit_charge, status)
+    header += struct.pack("<HHI", command, credits, flags)
+    header += struct.pack("<I", next_command)
+    header += struct.pack("<Q", message_id)
+    header += struct.pack("<II", 0, 0)  # reserved + tree_id
+    header += struct.pack("<Q", 0)  # session_id
+    header += b"\x00" * 16  # signature
+    return header
+
+
+def build_ethernet_ipv4_tcp_smb() -> bytes:
+    dialects = [0x0202, 0x0210, 0x0300, 0x0302, 0x0311]
+    body = struct.pack("<H", len(dialects))
+    body += struct.pack("<H", 0x01)
+    body += struct.pack("<H", 0)
+    body += struct.pack("<I", 0x00000001)
+    body += bytes(range(16))
+    body += struct.pack("<Q", 0)
+    body += b"".join(struct.pack("<H", d) for d in dialects)
+    frame = smb2_header(0x0, is_response=False) + body
+    tcp = tcp_header(50000, 445) + frame
+    ip = ipv4_header(6, 20 + len(tcp), bytes([10, 0, 0, 9]), bytes([10, 0, 0, 10])) + tcp
+    return ethernet_header(0x0800) + ip
+
+
+def build_ethernet_vlan_ipv4_tcp() -> bytes:
+    # 802.1Q-tagged IPv4/TCP HTTP frame (TPID 0x8100, VID 100).
+    payload = b"GET / HTTP/1.0\r\n\r\n"
+    tcp = tcp_header(51000, 80) + payload
+    ip = ipv4_header(6, 20 + len(tcp), bytes([10, 0, 0, 11]), bytes([10, 0, 0, 12])) + tcp
+    tci = struct.pack("!H", 100)  # VID=100, PCP=0, DEI=0
+    return ethernet_header(0x8100) + tci + struct.pack("!H", 0x0800) + ip
+
+
+def build_ethernet_qinq_ipv4_udp() -> bytes:
+    # Stacked 802.1ad (0x88a8) + 802.1Q (0x8100) tags then IPv4/UDP.
+    payload = b"hello-qinq"
+    udp = udp_header(12345, 9999, payload) + payload
+    ip = ipv4_header(17, 20 + len(udp), bytes([10, 0, 0, 13]), bytes([10, 0, 0, 14])) + udp
+    outer = struct.pack("!H", (5 << 13) | 10)
+    inner = struct.pack("!H", (3 << 13) | (1 << 12) | 200)
+    return (
+        ethernet_header(0x88A8)
+        + outer
+        + struct.pack("!H", 0x8100)
+        + inner
+        + struct.pack("!H", 0x0800)
+        + ip
+    )
+
+
 SEEDS = {
     "ethernet_ipv4_tcp": build_ethernet_ipv4_tcp(),
     "ethernet_ipv4_udp": build_ethernet_ipv4_udp(),
     "ethernet_ipv4_dns": build_ethernet_ipv4_dns(),
+    "ethernet_ipv4_tcp_http2": build_ethernet_ipv4_tcp_http2(),
+    "ethernet_ipv4_tcp_smb": build_ethernet_ipv4_tcp_smb(),
+    "ethernet_vlan_ipv4_tcp": build_ethernet_vlan_ipv4_tcp(),
+    "ethernet_qinq_ipv4_udp": build_ethernet_qinq_ipv4_udp(),
 }
 
 
@@ -164,6 +242,13 @@ LENGTH_FIELD_OFFSETS = {
         14 + 20 + 8 + 4,  # dns.question_count
         14 + 20 + 8 + 6,  # dns.answer_count
     ],
+    "ethernet_ipv4_tcp_http2": [16],  # ipv4.total_length
+    "ethernet_ipv4_tcp_smb": [16],  # ipv4.total_length
+    # VLAN adds 4 bytes (TPID already consumed as ether_type by eth; TCI+inner type = 4)
+    # so ipv4.total_length sits at 14 + 4 + 2 = 20 from frame start.
+    "ethernet_vlan_ipv4_tcp": [20],
+    # QinQ: outer TCI(2)+inner TPID(2)+inner TCI(2)+inner type(2) = 8 bytes after eth hdr
+    "ethernet_qinq_ipv4_udp": [22, 22 + 20 + 4],  # ipv4.total_length, udp.length
 }
 
 

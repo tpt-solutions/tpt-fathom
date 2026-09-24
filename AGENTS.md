@@ -31,7 +31,7 @@ tools/
 ## Commands
 
 ```bash
-cargo build --workspace                              # full build
+cargo build --workspace --all-targets               # full build (matches CI)
 cargo test --workspace                               # all tests
 cargo test -p fathom-engine                          # single crate
 cargo test -p fathom-integration-tests               # integration tests only
@@ -56,14 +56,13 @@ Run after changing any schema shape. `sample.pcap` wraps two `.bin` fixtures for
 
 ## Adding a protocol
 
-1. Write `schemas/<name>.yaml` (see `docs/SCHEMA.md` for format)
+1. Copy `schemas/_template.yaml` -> `schemas/<name>.yaml` (see `docs/SCHEMA.md` for format)
 2. Add fixture builder in `tests/fixtures/gen_fixtures.py` and add to `FIXTURES` dict
 3. Regenerate fixtures: `python3 tests/fixtures/gen_fixtures.py`
 4. Add integration test in `tests/integration/tests/`
-5. If dispatchable from Ethernet, register in both:
-   - `crates/fathom-cli/src/main.rs` — `dispatch_registry()` via `include_str!`
-   - `crates/fathom-gui/src/schemas.rs` — same pattern
-   - Parent schema's `dispatch.map` entry (e.g., IPv4's `protocol` field for TCP/UDP)
+5. If dispatchable from a parent, register in `crates/fathom-bundled/src/lib.rs`
+   (`schema_by_name` / `dispatch_registry`) — shared by CLI **and** GUI — and add the
+   parent schema's `dispatch.map` entry (e.g. IPv4's `protocol` field for TCP/UDP)
 
 Schema registry is case-insensitive: keys are lowercased `protocol:` names.
 

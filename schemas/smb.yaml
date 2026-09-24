@@ -6,18 +6,14 @@ description: >
   via each header's `next_command` field (an offset to the next header, forming a runtime
   linked list whose length isn't known statically) — the Declarative Schema format has no
   repeat construct driven by a runtime chain pointer, so `next_command` is decoded but not
-  followed; treat any bytes after this message's declared body as a separate message. On the
-  wire, variable-length trailing buffers (e.g. NEGOTIATE's dialect list, SESSION_SETUP's
-  security buffer) are addressed by an absolute byte offset from the start of the message,
-  but this format's `offset:` is a load-time constant, not a runtime field reference, so
-  those buffers are decoded by their declared length assuming they immediately follow the
-  fixed fields — true for well-formed messages from conforming implementations, not
-  guaranteed by the wire format itself. Filenames/paths are UTF-16LE on the wire; `string`
-  fields only support `utf8`/`ascii`, so they're exposed as opaque `bytes` instead (like
-  `dns.yaml`'s names). Request vs. response shape is disambiguated per-field with
-  `when: flags.server_to_redir`, so both directions of NEGOTIATE, SESSION_SETUP, and
-  TREE_CONNECT live in one `variant` case each; other commands are exposed as an opaque
-  `body` blob rather than modeled command-by-command.
+  followed; treat any bytes after this message's declared body as a separate message.
+  Variable-length trailing buffers (NEGOTIATE's security blob, TREE_CONNECT's path) are
+  addressed by absolute byte offsets from the start of the message via
+  `offset: { byte: { field: ... } }`. Filenames/paths are UTF-16LE on the wire and decode
+  as `string` with `encoding: utf16le`. Request vs. response shape is disambiguated
+  per-field with `when: flags.server_to_redir`, so both directions of NEGOTIATE,
+  SESSION_SETUP, and TREE_CONNECT live in one `variant` case each; other commands are
+  exposed as an opaque `body` blob rather than modeled command-by-command.
 endianness: little
 fields:
   - name: protocol_id
@@ -97,6 +93,9 @@ fields:
     cases:
       NEGOTIATE:
         fields:
+          - name: body_structure_size
+            type: u16
+            # MS-SMB2: 36 on request, 65 on response; decoded as a plain u16 either way.
           - name: dialect_count
             type: u16
             when: { field: flags.server_to_redir, equals: false }
@@ -185,6 +184,7 @@ fields:
           - name: security_buffer
             type: bytes
             length: { length_ref: body.security_buffer_length }
+            offset: { byte: { field: body.security_buffer_offset } }
             when: { field: flags.server_to_redir, equals: true }
           - name: dialects
             type: array
@@ -195,6 +195,9 @@ fields:
               count_ref: body.dialect_count
       SESSION_SETUP:
         fields:
+          - name: body_structure_size
+            type: u16
+            # MS-SMB2 StructureSize = 25 for SESSION_SETUP (both directions).
           - name: flags_or_response_flags
             type: u8
           - name: security_mode
@@ -233,8 +236,12 @@ fields:
           - name: security_buffer
             type: bytes
             length: { length_ref: body.security_buffer_length }
+            offset: { byte: { field: body.security_buffer_offset } }
       TREE_CONNECT:
         fields:
+          - name: body_structure_size
+            type: u16
+            # MS-SMB2 StructureSize = 9 for TREE_CONNECT.
           - name: reserved_or_flags
             type: u16
             when: { field: flags.server_to_redir, equals: false }
@@ -266,8 +273,10 @@ fields:
             type: u32
             when: { field: flags.server_to_redir, equals: true }
           - name: path
-            type: bytes
+            type: string
+            encoding: utf16_le
             length: { length_ref: body.path_length }
+            offset: { byte: { field: body.path_offset } }
             when: { field: flags.server_to_redir, equals: false }
     default:
       fields:

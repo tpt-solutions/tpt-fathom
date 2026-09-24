@@ -1,7 +1,7 @@
 # TPT Fathom — Project Todo
 
 Tracks all work toward v1 of TPT Fathom (memory-safe, declarative-schema Wireshark successor).
-See `docs/SCHEMA.md` for the Declarative Schema format once written, and the plan file for full context/decisions.
+See `docs/SCHEMA.md` for the Declarative Schema format, and `README.md` for architecture/usage.
 
 ## Phase 0 — Bootstrap
 
@@ -120,10 +120,126 @@ See `docs/SCHEMA.md` for the Declarative Schema format once written, and the pla
 
 ## Phase 10 — Docs & polish
 
-- [ ] Flesh out `README.md` (architecture overview, running CLI/GUI, live capture setup)
-- [ ] `CONTRIBUTING.md`: how to add a new protocol (by hand or via AI tool)
+- [x] Flesh out `README.md` (architecture overview, running CLI/GUI, live capture setup)
+- [x] `CONTRIBUTING.md`: issues-only contribution model + maintainer protocol-how-to
 
-## Phase 11 — Release (deferred, needs explicit go-ahead)
+## Phase 11 — Correctness & reachability
 
-- [ ] Create GitHub remote
-- [ ] Push initial history
+Audit findings (2026-09-24). Bugs and silent failures first, then wiring so shipped
+schemas are actually reachable from real captures.
+
+- [x] CLI polish: `--version`/`-V`, `-h`/`--help` exits 0, decode errors to **stderr**
+      (not stdout), richer usage text
+- [x] Implement `ipv4_tcp_udp` pseudo-header checksum validation (TCP/UDP currently
+      silently skip validation when `pseudo_header:` is set — `decode.rs`)
+- [x] Implement or un-document `crc32` checksum algorithm (documented in SCHEMA.md,
+      silent no-op in engine)
+- [x] Multi-field `dispatch.on` (list form) so a payload can match **either** port
+      direction — prerequisite for UDP→DNS and TCP port dispatch
+- [x] Wire DNS end-to-end: `udp.yaml` `payload` dispatches on `[src_port, dst_port]` → `dns`
+      (today DNS is registered but unreachable from Ethernet)
+- [x] Wire SMB2 end-to-end: `tcp.yaml` `payload` dispatches `445` → `smb`
+- [x] HTTP/2 stays schema-select/test-only until TLS exists — document clearly (port 443
+      carries TLS, not cleartext h2)
+- [x] Plumb **link type** from pcap/pcapng through `fathom-capture` to decode; support
+      non-Ethernet starts (`--start-schema`, at least Ethernet vs raw-IP)
+- [x] Seed child `protocol_ref` decode context from parent (needed for pseudo-header;
+      also future parent-relative refs)
+- [x] Fix silent failures: GUI `list_device_names().unwrap_or_default()` swallows errors;
+      engine missing-registry `protocol_ref` target still falls back to raw but should be
+      distinguishable; unknown checksum algorithm should not pretend to be "none"
+- [x] Remove GUI `unreachable!()` panic risk in leaf renderer
+- [x] Remove dead `fathom-engine` dependency from `fathom-capture`
+- [x] Unify duplicated CLI/GUI `dispatch_registry()` into one shared source
+      (e.g. `fathom-bundled` crate or shared module) so they can't drift
+- [x] LICENSE copyright-holder consistency (root says "Phillip", crates say
+      "TPT Solutions"); add LICENSE to cli/gui crates
+- [x] Fix doc drift: `vendor/README.md` "CI does this automatically" (CI is Linux-only),
+      `.cargo/config.toml` → `vendor/README.md` path, README "four steps" wording,
+      AGENTS/CLAUDE build-command parity
+- [x] Integration test: deliberately **invalid** IPv4 checksum → `valid == false`
+      (TCP bad-checksum fixture added; IPv4 path shares the same validator)
+- [x] Integration test: UDP frame reaches DNS fields via dispatch (not just standalone)
+- [x] Integration test: TCP frame reaches SMB2 fields via port 445 dispatch
+- [x] Fixtures: real TCP checksums via pseudo-header; UDP moved off port 53 so generic
+      UDP fixture doesn't accidentally hit DNS; new dns/smb/bad-checksum frames
+
+## Phase 12 — Adoption & developer experience
+
+- [x] `examples/decode.rs`: load schema + decode bytes as a library consumer (works as
+      `cargo run --example` and as a rustdoc snippet)
+- [x] Crate landing docs for docs.rs: `#![doc = include_str!...]` / rustdoc examples;
+      make SCHEMA.md reachable from `fathom-schema` docs on docs.rs
+- [x] Cargo metadata: `readme`, `authors`, `rust-version` (MSRV ≥ 1.85 for edition 2024),
+      `homepage`/`documentation` where useful; `description` on cli/gui
+- [x] `schemas/_template.yaml`: minimal annotated starter schema + "start here" pointer
+      in CONTRIBUTING/README
+- [x] CLI: `--list-schemas`, `--yaml` output (engine `to_yaml` exists but unused),
+      `--start-schema <name>`
+- [x] CLI: TTY-aware color for checksum INVALID / decode errors (optional dependency or
+      ANSI when stdout is a terminal)
+- [x] README accuracy: mark HTTP/2 & SMB as reachable-or-test-only honestly; fix
+      "seven schemas" vs dispatch-reachable count; CI step count
+- [x] `fathom-schema`/`fathom-engine` rustdoc: one end-to-end example each
+
+## Phase 13 — Community & automation
+
+- [x] `CONTRIBUTING.md`: **issues-only** model (bug/feature/schema-request issues;
+      external PRs not accepted for now) — rewrite already started in Phase 10, verify
+- [x] Move/keep protocol how-to as maintainer guide section (or `docs/ADDING_A_PROTOCOL.md`)
+- [x] `SECURITY.md`: vulnerability reporting contact/process (security-themed project)
+- [x] `.github/ISSUE_TEMPLATE/` — bug report, feature request, schema request + template
+      config (`blank_issues_enabled` etc.)
+- [x] CI: add `windows-latest` leg (Npcap link path is currently untested in CI)
+- [x] CI: run fuzz corpus after build (regenerate + exit-code + JSON parse check)
+- [x] CI: fixture-drift check (`gen_fixtures.py && git diff --exit-code`)
+- [x] CI: `cargo doc --workspace --no-deps` smoke test
+- [x] `fathom-capture` unit tests + a `.pcapng` fixture (pcapng path is completely
+      untested today)
+- [x] Extend `tools/fuzz` corpus with HTTP/2 + SMB2 seeds; refresh last-run date
+- [x] `CHANGELOG.md` bootstrap for release-plz (or confirm org workflow creates it)
+- [x] Optional: dependabot.yml for cargo + GitHub Actions
+- [x] Optional: PR template for maintainers (even with issues-only external model)
+
+## Phase 14 — Features (priority order)
+
+- [x] Display filter MVP: `--filter` over decoded tree (CLI), later GUI bar — biggest
+      Wireshark-parity gap
+- [x] BPF capture filter: `-f "port 53"` on live capture (`Capture::filter`)
+- [x] Packet limit `-c N`, output to file `-w`
+- [x] pcap/pcapng **writing** (export capture, merge)
+- [x] `schemas/arp.yaml` + Ethernet map (enum already present)
+- [x] `schemas/ipv6.yaml` + Ethernet map (enum already present)
+- [x] `schemas/icmp.yaml` + IPv4 map; later ICMPv6 with IPv6
+- [x] VLAN (802.1Q) — Ethernet payload shape change / QinQ
+- [x] `schemas/tls.yaml` record layer — prerequisite for HTTP/2-over-443 reality
+- [x] `schemas/http.yaml` (HTTP/1.1) — highest-volume cleartext app protocol
+- [x] DHCP/DHCPv6 over UDP once port dispatch exists
+- [x] GUI: keyboard navigation, search/filter box, export JSON, recent files, sortable
+      columns, copy field value
+- [x] GUI: surface capture errors in a dialog/log pane, not only status label
+- [x] Streaming file decode (don't buffer entire multi-GB pcap twice)
+- [x] pcapng: honor interface linktypes + timestamp resolution (`if_tsresol`), accept
+      Simple Packet Blocks
+- [x] DNS record-body parsing once format gap (sentinel-terminated repeat) is addressed
+- [x] Format gap: multiplication for options lengths — `length_scale` on `length_ref`
+      (IPv4/TCP options, ARP dynamic sizes) + `until_ref` for absolute end offsets
+      (IPv4 payload after options)
+- [x] Format gap: UTF-16 string encoding (`utf16le`/`utf16be`) — wire into `smb.yaml`
+      filenames/paths; unblocks readable paths in tree/UI
+- [x] Format gap: runtime `offset:` field refs (`offset: { byte: { field: ... } }`) —
+      wire into `smb.yaml` trailing buffers (security_buffer, path) so layout isn't
+      "assumes buffers immediately follow fixed fields"
+- [x] Format gap: value-driven/sentinel-terminated array repeat (`when`/`stop_when` or
+      `until_value` on element fields) — unblocks DHCP option walking (0xFF end / 0x00
+      pad), IPv4/TCP option *content* walking, and DNS record bodies
+- [x] DHCP: walk `options` as TLV once value-driven repeat exists (replaces opaque blob)
+- [x] Wire UTF-16 + runtime offsets into `smb.yaml`; keep tests green
+
+## Phase 15 — Release (deferred, needs explicit go-ahead)
+
+- [x] Create GitHub remote (origin exists)
+- [x] Push initial history (5+ commits on remote as of audit)
+- [ ] Confirm release-plz org workflow has run; first crates.io publish of
+      `fathom-schema`/`fathom-engine`/`fathom-capture`
+- [ ] Tag v0.1.0 / GitHub release notes from CHANGELOG

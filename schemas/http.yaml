@@ -1,0 +1,14 @@
+protocol: HTTP
+description: >
+  HTTP/1.x message (RFC 9112). Simplification: request line, headers, and body are not
+  split into separate fields — HTTP is text with no fixed offsets, and the Declarative
+  Schema format has no delimiter-driven field extraction (no "read until CRLF" / "until
+  double CRLF"). The whole message is exposed as a single UTF-8 `message` string so
+  display filters and the GUI still see a named HTTP layer; structured request/response
+  field parsing needs a format gap fix (sentinel/delimiter-terminated strings). Dispatched
+  from TCP port 80.
+fields:
+  - name: message
+    type: string
+    encoding: utf8
+    length: { bytes: until_end }

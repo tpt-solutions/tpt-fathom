@@ -1,0 +1,40 @@
+name: Schema request
+description: Request a new protocol schema or deeper parsing for an existing one
+title: "[Schema]: "
+labels: ["schema"]
+body:
+  - type: input
+    id: protocol
+    attributes:
+      label: Protocol name
+      placeholder: ARP, IPv6, ICMP, TLS, HTTP/1.1, DNS records, ...
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Request type
+      options:
+        - New protocol schema
+        - Extend an existing schema (more fields/variants)
+        - Reachability (schema exists but isn't dispatched from a parent)
+    validations:
+      required: true
+  - type: textarea
+    id: spec
+    attributes:
+      label: Spec reference
+      description: RFC number/URL or other **non-GPL** public specification. Do not link Wireshark C source.
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Wire format notes / sample
+      description: Field layout, endianness, example frame hex, or a redacted pcap.
+  - type: checkboxes
+    id: review
+    attributes:
+      label: If you drafted a schema with tools/ai-extractor
+      options:
+        - label: I reviewed the hierarchy JSON and YAML against the RFC and will attach drafts to this issue (drafts are never merged unreviewed).

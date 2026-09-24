@@ -1,6 +1,8 @@
 //! Runs live capture on a background thread (its own single-threaded tokio runtime) so the
 //! `eframe` UI thread never blocks. Decoded frames arrive back on a plain `mpsc` channel that
-//! [`crate::app::FathomApp::update`] drains each frame.
+//! Live capture on a background thread: opens a non-blocking pcap stream, forwards each
+//! decoded frame over an `mpsc` channel to the UI thread, and wakes the UI via
+//! `egui::Context::request_repaint`. The app's update loop drains each frame.
 
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::JoinHandle;
@@ -75,14 +77,17 @@ fn run_capture_thread(
     };
 
     runtime.block_on(async move {
-        let stream = match open_live_capture(&device) {
-            Ok(stream) => stream,
+        let live = match open_live_capture(&device, None) {
+            Ok(live) => live,
             Err(e) => {
                 let _ = tx.send(CaptureEvent::Error(e.to_string()));
                 ctx.request_repaint();
                 return;
             }
         };
+        // Link type is available via `live.linktype` if the UI ever needs to switch start
+        // schemas per interface; today the app always starts from Ethernet.
+        let fathom_capture::LiveCaptureStream { stream, .. } = live;
         tokio::pin!(stream);
 
         loop {

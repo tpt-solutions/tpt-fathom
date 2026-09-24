@@ -3,6 +3,27 @@
 //! See `docs/SCHEMA.md` for the format itself. This crate only covers schema loading and
 //! validation; interpreting a validated [`Schema`] against raw packet bytes is
 //! `fathom-engine`'s job.
+//!
+//! # Example
+//!
+//! ```
+//! use fathom_schema::load_str;
+//!
+//! let schema = load_str(r#"
+//! protocol: Demo
+//! fields:
+//!   - name: length
+//!     type: u16
+//!   - name: body
+//!     type: bytes
+//!     length: { bytes: until_end }
+//! "#).expect("valid schema");
+//! assert_eq!(schema.protocol, "Demo");
+//! assert_eq!(schema.fields.len(), 2);
+//! ```
+//!
+//! Invalid schemas (dangling `length_ref`, zero-length fields, overlapping bitfields, …)
+//! are rejected at load time with a [`SchemaError`].
 
 pub mod error;
 pub mod types;
@@ -93,15 +114,11 @@ fields:
     type: bytes
     length: { bytes: 4 }
   - name: options
-    type: array
-    length: { length_ref: total_length, length_adjust: -20 }
-    element:
-      type: u8
-    repeat:
-      until: end_of_field
+    type: bytes
+    length: { length_ref: version_ihl.ihl, length_scale: 4, length_adjust: -20 }
   - name: payload
     type: protocol_ref
-    length: { length_ref: total_length, length_adjust: -20 }
+    length: { until_ref: total_length }
     dispatch:
       on: protocol
       map:

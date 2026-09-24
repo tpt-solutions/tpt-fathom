@@ -1,0 +1,40 @@
+protocol: VLAN
+description: >
+  IEEE 802.1Q (and 802.1ad QinQ) VLAN tag. The TPID itself (0x8100 / 0x88a8) is consumed
+  by the parent Ethernet frame's `ether_type` field — this schema starts at the 2-byte TCI
+  and the inner EtherType that follows. Stacked tags (QinQ / 802.1ad) work naturally: the
+  inner `ether_type` field can dispatch back to this schema for another 4-byte tag before
+  reaching the real payload. Simplification: no per-PCP queue-mapping metadata, and MVRP/
+  GVRP special payloads are left raw (they'd need their own schemas).
+fields:
+  - name: tci
+    type: flags
+    length: { bytes: 2 }
+    bits:
+      - name: pcp
+        bits: [13, 15]
+      - name: dei
+        bit: 12
+      - name: vid
+        bits: [0, 11]
+  - name: ether_type
+    type: enum
+    base_type: u16
+    values:
+      0x0800: IPv4
+      0x0806: ARP
+      0x86DD: IPv6
+      0x8100: VLAN
+      0x88A8: VLAN
+    default: Unknown
+  - name: payload
+    type: protocol_ref
+    length: { bytes: until_end }
+    dispatch:
+      on: ether_type
+      map:
+        IPv4: ipv4
+        ARP: arp
+        IPv6: ipv6
+        VLAN: vlan
+      default: raw

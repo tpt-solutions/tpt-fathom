@@ -6,8 +6,9 @@
 use std::collections::HashMap;
 
 use fathom_schema::{
-    BitRange, BitSpec, BytesValue, ConditionValue, Dispatch, ElementSchema, Endianness, Field,
-    FieldKind, IntType, Length, Repeat, Schema, StringEncoding, UntilKind, Validate, VariantCase,
+    BitRange, BitSpec, BytesValue, Condition, ConditionOp, ConditionValue, Dispatch, ElementSchema,
+    Endianness, Field, FieldKind, IntType, Length, OffsetByte, Repeat, Schema, StringEncoding,
+    UntilKind, Validate, VariantCase,
 };
 use zerocopy::FromBytes;
 use zerocopy::byteorder::{BigEndian, LittleEndian, U16, U32, U64};
@@ -46,6 +47,13 @@ impl Scalar {
         }
     }
 
+    fn matches_condition(&self, cond: &Condition) -> bool {
+        match &cond.op {
+            ConditionOp::Equals { equals } => self.matches(equals),
+            ConditionOp::NotEquals { not_equals } => !self.matches(not_equals),
+        }
+    }
+
     /// The key used to look this field up in a `dispatch.map`/`variant.cases` table: the
     /// enum's display name where there is one, otherwise the decimal value.
     fn dispatch_key(&self) -> String {
@@ -60,8 +68,12 @@ struct Ctx<'r> {
     registry: &'r SchemaRegistry,
     scalars: HashMap<String, Scalar>,
     /// (bit_offset, bit_length) of every decoded field, addressed the same way as `scalars`.
-    /// Used to resolve checksum `from`/`to` byte ranges.
+    /// Used to resolve checksum `from`/`to` byte ranges. Always relative to the *current*
+    /// frame — never inherited across `protocol_ref` boundaries.
     positions: HashMap<String, (u64, u64)>,
+    /// Raw bytes of `bytes`-typed fields (addressed like `scalars`), used by pseudo-header
+    /// checksum recipes that need e.g. IPv4 `src_addr`/`dst_addr` from an enclosing layer.
+    blobs: HashMap<String, Vec<u8>>,
 }
 
 impl Ctx<'_> {
@@ -74,6 +86,18 @@ impl Ctx<'_> {
                 reason: format!("reference '{name}' was not found or is not integer-valued"),
             })
     }
+
+    /// Seed a child `protocol_ref` decode with this layer's scalars and byte blobs so
+    /// cross-layer recipes (IPv4 pseudo-header for TCP/UDP checksums) can see enclosing
+    /// fields. Positions are intentionally not copied — they refer to this frame.
+    fn child_ctx_for<'s>(&'s self, registry: &'s SchemaRegistry) -> Ctx<'s> {
+        Ctx {
+            registry,
+            scalars: self.scalars.clone(),
+            positions: HashMap::new(),
+            blobs: self.blobs.clone(),
+        }
+    }
 }
 
 fn path_of(prefix: &str, name: &str) -> String {
@@ -84,14 +108,21 @@ fn path_of(prefix: &str, name: &str) -> String {
     }
 }
 
-fn apply_adjust(raw: u64, adjust: i64, field: &str) -> Result<u64, EngineError> {
-    let adjusted = raw as i128 + adjust as i128;
+fn apply_adjust(raw: u64, scale: u64, adjust: i64, field: &str) -> Result<u64, EngineError> {
+    let scaled = raw
+        .checked_mul(scale)
+        .ok_or_else(|| EngineError::InvalidLength {
+            field: field.to_string(),
+        })?;
+    let adjusted = scaled as i128 + adjust as i128;
     if adjusted < 0 {
         return Err(EngineError::InvalidLength {
             field: field.to_string(),
         });
     }
-    Ok(adjusted as u64)
+    u64::try_from(adjusted).map_err(|_| EngineError::InvalidLength {
+        field: field.to_string(),
+    })
 }
 
 fn sign_extend(raw: u64, bits: u32) -> i64 {
@@ -147,6 +178,7 @@ fn resolve_int_length_bits(
     length: &Option<Length>,
     width_bits: u32,
     field: &str,
+    cursor: &BitCursor,
     ctx: &Ctx,
 ) -> Result<u32, EngineError> {
     match length {
@@ -160,16 +192,24 @@ fn resolve_int_length_bits(
         }),
         Some(Length::LengthRef {
             length_ref,
+            length_scale,
             length_adjust,
         }) => {
             let raw = ctx.lookup_uint(length_ref, field)?;
-            let bytes = apply_adjust(raw, *length_adjust, field)?;
+            let bytes = apply_adjust(raw, *length_scale, *length_adjust, field)?;
             let bits = bytes
                 .checked_mul(8)
                 .ok_or_else(|| EngineError::InvalidLength {
                     field: field.to_string(),
                 })?;
             u32::try_from(bits).map_err(|_| EngineError::InvalidLength {
+                field: field.to_string(),
+            })
+        }
+        Some(Length::UntilRef { until_ref }) => {
+            let end_byte = ctx.lookup_uint(until_ref, field)?;
+            let n = resolve_until_ref_bytes(end_byte, field, cursor)?;
+            u32::try_from(n * 8).map_err(|_| EngineError::InvalidLength {
                 field: field.to_string(),
             })
         }
@@ -181,6 +221,7 @@ fn resolve_int_length_bits(
 fn resolve_required_bits(
     length: &Option<Length>,
     field: &str,
+    cursor: &BitCursor,
     ctx: &Ctx,
 ) -> Result<u64, EngineError> {
     match length {
@@ -191,16 +232,36 @@ fn resolve_required_bits(
         Some(Length::Bytes {
             bytes: BytesValue::Fixed(n),
         }) => Ok(*n as u64 * 8),
+        Some(Length::Bytes {
+            bytes: BytesValue::Symbol(s),
+        }) if s == "until_end" => {
+            if !cursor.is_byte_aligned() {
+                return Err(EngineError::Misaligned {
+                    field: field.to_string(),
+                });
+            }
+            Ok(cursor.remaining_bits())
+        }
         Some(Length::Bytes { .. }) => Err(EngineError::InvalidLength {
             field: field.to_string(),
         }),
         Some(Length::LengthRef {
             length_ref,
+            length_scale,
             length_adjust,
         }) => {
             let raw = ctx.lookup_uint(length_ref, field)?;
-            let bytes = apply_adjust(raw, *length_adjust, field)?;
+            let bytes = apply_adjust(raw, *length_scale, *length_adjust, field)?;
             bytes
+                .checked_mul(8)
+                .ok_or_else(|| EngineError::InvalidLength {
+                    field: field.to_string(),
+                })
+        }
+        Some(Length::UntilRef { until_ref }) => {
+            let end_byte = ctx.lookup_uint(until_ref, field)?;
+            let n = resolve_until_ref_bytes(end_byte, field, cursor)?;
+            (n as u64)
                 .checked_mul(8)
                 .ok_or_else(|| EngineError::InvalidLength {
                     field: field.to_string(),
@@ -247,12 +308,50 @@ fn resolve_byte_length(
         }
         Some(Length::LengthRef {
             length_ref,
+            length_scale,
             length_adjust,
         }) => {
             let raw = ctx.lookup_uint(length_ref, field)?;
-            Ok(apply_adjust(raw, *length_adjust, field)? as usize)
+            let bytes = apply_adjust(raw, *length_scale, *length_adjust, field)?;
+            Ok(bytes as usize)
+        }
+        Some(Length::UntilRef { until_ref }) => {
+            let end_byte = ctx.lookup_uint(until_ref, field)?;
+            resolve_until_ref_bytes(end_byte, field, cursor)
         }
     }
+}
+
+/// Bytes from the cursor to absolute byte offset `end_byte` (from the frame start).
+fn resolve_until_ref_bytes(
+    end_byte: u64,
+    field: &str,
+    cursor: &BitCursor,
+) -> Result<usize, EngineError> {
+    if !cursor.is_byte_aligned() {
+        return Err(EngineError::Misaligned {
+            field: field.to_string(),
+        });
+    }
+    let end_bit = end_byte
+        .checked_mul(8)
+        .ok_or_else(|| EngineError::InvalidLength {
+            field: field.to_string(),
+        })?;
+    let cur = cursor.bit_pos();
+    if end_bit < cur {
+        return Err(EngineError::InvalidLength {
+            field: field.to_string(),
+        });
+    }
+    if end_bit > cursor.total_bits() {
+        return Err(EngineError::Truncated {
+            field: field.to_string(),
+            needed_bits: end_bit,
+            available_bits: cursor.total_bits(),
+        });
+    }
+    Ok(((end_bit - cur) / 8) as usize)
 }
 
 fn decode_uint(
@@ -263,7 +362,7 @@ fn decode_uint(
     cursor: &mut BitCursor,
     ctx: &Ctx,
 ) -> Result<u64, EngineError> {
-    let n_bits = resolve_int_length_bits(length, width_bits, field, ctx)?;
+    let n_bits = resolve_int_length_bits(length, width_bits, field, cursor, ctx)?;
     if n_bits == 0 {
         return Err(EngineError::InvalidLength {
             field: field.to_string(),
@@ -285,7 +384,7 @@ fn decode_container(
     cursor: &mut BitCursor,
     ctx: &Ctx,
 ) -> Result<(u64, u64), EngineError> {
-    let n_bits = resolve_required_bits(length, field, ctx)?;
+    let n_bits = resolve_required_bits(length, field, cursor, ctx)?;
     if n_bits == 0 || n_bits > 64 {
         return Err(EngineError::InvalidLength {
             field: field.to_string(),
@@ -308,6 +407,7 @@ fn decode_string(
     cursor: &mut BitCursor,
     ctx: &Ctx,
 ) -> Result<FieldValue, EngineError> {
+    let enc = encoding.unwrap_or(StringEncoding::Utf8);
     let bytes: Vec<u8> = if null_terminated {
         if !cursor.is_byte_aligned() {
             return Err(EngineError::Misaligned {
@@ -317,23 +417,41 @@ fn decode_string(
         let data = cursor.data();
         let start = (cursor.bit_pos() / 8) as usize;
         let mut end = start;
-        while end < data.len() && data[end] != 0 {
-            end += 1;
+        match enc {
+            StringEncoding::Utf16Le | StringEncoding::Utf16Be => {
+                // NUL is a 16-bit 0x0000 code unit (two zero bytes).
+                while end + 1 < data.len() && !(data[end] == 0 && data[end + 1] == 0) {
+                    end += 2;
+                }
+                if end + 1 >= data.len() {
+                    return Err(EngineError::UnterminatedString {
+                        field: field.to_string(),
+                    });
+                }
+                let s = data[start..end].to_vec();
+                cursor.seek_bits(field, ((end + 2) * 8) as u64)?;
+                s
+            }
+            _ => {
+                while end < data.len() && data[end] != 0 {
+                    end += 1;
+                }
+                if end == data.len() {
+                    return Err(EngineError::UnterminatedString {
+                        field: field.to_string(),
+                    });
+                }
+                let s = data[start..end].to_vec();
+                cursor.seek_bits(field, ((end + 1) * 8) as u64)?;
+                s
+            }
         }
-        if end == data.len() {
-            return Err(EngineError::UnterminatedString {
-                field: field.to_string(),
-            });
-        }
-        let s = data[start..end].to_vec();
-        cursor.seek_bits(field, ((end + 1) * 8) as u64)?;
-        s
     } else {
         let n = resolve_byte_length(length, field, cursor, ctx)?;
         cursor.read_bytes(field, n)?.to_vec()
     };
 
-    let text = match encoding.unwrap_or(StringEncoding::Utf8) {
+    let text = match enc {
         StringEncoding::Utf8 => String::from_utf8(bytes).map_err(|_| EngineError::InvalidText {
             field: field.to_string(),
         })?,
@@ -345,8 +463,31 @@ fn decode_string(
             }
             bytes.iter().map(|b| *b as char).collect()
         }
+        StringEncoding::Utf16Le => decode_utf16(bytes.as_slice(), true, field)?,
+        StringEncoding::Utf16Be => decode_utf16(bytes.as_slice(), false, field)?,
     };
     Ok(FieldValue::String { value: text })
+}
+
+fn decode_utf16(bytes: &[u8], little_endian: bool, field: &str) -> Result<String, EngineError> {
+    if bytes.len() % 2 != 0 {
+        return Err(EngineError::InvalidText {
+            field: field.to_string(),
+        });
+    }
+    let units: Vec<u16> = bytes
+        .chunks_exact(2)
+        .map(|c| {
+            if little_endian {
+                u16::from_le_bytes([c[0], c[1]])
+            } else {
+                u16::from_be_bytes([c[0], c[1]])
+            }
+        })
+        .collect();
+    String::from_utf16(&units).map_err(|_| EngineError::InvalidText {
+        field: field.to_string(),
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -470,16 +611,19 @@ fn decode_array(
     cursor: &mut BitCursor,
     ctx: &mut Ctx,
 ) -> Result<FieldValue, EngineError> {
+    // Element-internal field paths use `<array>.element.<name>` (matching the validator's
+    // symbol table) rather than indexed paths, so `length_ref`/`when` inside an element
+    // resolve. Only one element's scalars are live at a time during the loop.
+    let elem_path = format!("{field}.element");
     let mut elements = Vec::new();
     match repeat {
         Repeat::Count { count } => {
             for i in 0..*count {
-                let err_path = format!("{field}[{i}]");
                 elements.push(decode_element(
                     element,
                     endian,
                     i.to_string(),
-                    &err_path,
+                    &elem_path,
                     cursor,
                     ctx,
                 )?);
@@ -488,12 +632,11 @@ fn decode_array(
         Repeat::CountRef { count_ref } => {
             let count = ctx.lookup_uint(count_ref, field)?;
             for i in 0..count {
-                let err_path = format!("{field}[{i}]");
                 elements.push(decode_element(
                     element,
                     endian,
                     i.to_string(),
-                    &err_path,
+                    &elem_path,
                     cursor,
                     ctx,
                 )?);
@@ -501,8 +644,9 @@ fn decode_array(
         }
         Repeat::Until {
             until: UntilKind::EndOfField,
+            stop_when,
         } => {
-            let total_bits = resolve_required_bits(length, field, ctx)?;
+            let total_bits = resolve_required_bits(length, field, cursor, ctx)?;
             let end_bit = cursor.bit_pos().checked_add(total_bits).ok_or_else(|| {
                 EngineError::InvalidLength {
                     field: field.to_string(),
@@ -517,16 +661,16 @@ fn decode_array(
             }
             let mut i = 0u64;
             while cursor.bit_pos() < end_bit {
-                let err_path = format!("{field}[{i}]");
-                elements.push(decode_element(
-                    element,
-                    endian,
-                    i.to_string(),
-                    &err_path,
-                    cursor,
-                    ctx,
-                )?);
+                let el = decode_element(element, endian, i.to_string(), &elem_path, cursor, ctx)?;
+                elements.push(el);
                 i += 1;
+                if let Some(cond) = stop_when {
+                    if element_matches(&elements[elements.len() - 1], cond) {
+                        // Consume any trailing bytes of the declared length as pad.
+                        cursor.seek_bits(field, end_bit)?;
+                        break;
+                    }
+                }
             }
             if cursor.bit_pos() != end_bit {
                 return Err(EngineError::InvalidLength {
@@ -534,8 +678,48 @@ fn decode_array(
                 });
             }
         }
+        Repeat::UntilStop { stop_when } => {
+            let mut i = 0u64;
+            while cursor.remaining_bits() > 0 {
+                let el = decode_element(element, endian, i.to_string(), &elem_path, cursor, ctx)?;
+                let done = element_matches(&el, stop_when);
+                elements.push(el);
+                i += 1;
+                if done {
+                    break;
+                }
+            }
+        }
     }
     Ok(FieldValue::Array { elements })
+}
+
+/// Match a `stop_when` condition against a decoded array element. `field` is the local
+/// name of a subfield of a struct element (or the element itself when it is a scalar).
+fn element_matches(el: &DecodedField, cond: &Condition) -> bool {
+    let scalar = match &el.value {
+        FieldValue::Struct { fields } => fields
+            .iter()
+            .find(|f| f.name == cond.field)
+            .and_then(|f| scalar_from_value(&f.value)),
+        // Bare scalar element: the condition's `field` is ignored / must match the element path.
+        _ if cond.field.is_empty() || cond.field == el.name => scalar_from_value(&el.value),
+        _ => None,
+    };
+    scalar.is_some_and(|s| s.matches_condition(cond))
+}
+
+fn scalar_from_value(value: &FieldValue) -> Option<Scalar> {
+    match value {
+        FieldValue::UInt { value } => Some(Scalar::UInt(*value)),
+        FieldValue::Int { value } => Some(Scalar::Int(*value)),
+        FieldValue::Bool { value } => Some(Scalar::Bool(*value)),
+        FieldValue::Enum { raw, name } => Some(Scalar::Enum {
+            raw: *raw,
+            name: name.clone(),
+        }),
+        _ => None,
+    }
 }
 
 fn decode_protocol_ref(
@@ -545,15 +729,7 @@ fn decode_protocol_ref(
     cursor: &mut BitCursor,
     ctx: &mut Ctx,
 ) -> Result<FieldValue, EngineError> {
-    let scalar = ctx
-        .scalars
-        .get(&dispatch.on)
-        .cloned()
-        .ok_or_else(|| EngineError::Internal {
-            field: field.to_string(),
-            reason: format!("dispatch.on references unknown field '{}'", dispatch.on),
-        })?;
-    let key = scalar.dispatch_key();
+    let key = dispatch_key_for(dispatch, ctx, field)?;
     let target = dispatch
         .map
         .get(&key)
@@ -567,16 +743,54 @@ fn decode_protocol_ref(
         None => Ok(FieldValue::raw(None, bytes)),
         Some(name) if name == "raw" || name == "unknown" => Ok(FieldValue::raw(Some(name), bytes)),
         Some(name) => match ctx.registry.get(&name) {
-            Some(child_schema) => {
-                let fields = decode_schema_bytes(child_schema, bytes, ctx.registry)?;
+            Some(_) => {
+                // Clone so we don't hold a reference into `ctx.registry` while using `ctx`.
+                let child_schema = ctx.registry.get(&name).unwrap().clone();
+                let mut child = ctx.child_ctx_for(ctx.registry);
+                let fields = decode_fields(
+                    &child_schema.fields,
+                    "",
+                    child_schema.endianness.unwrap_or_default(),
+                    &mut BitCursor::new(bytes),
+                    &mut child,
+                )?;
                 Ok(FieldValue::ProtocolRef {
                     schema: name,
                     fields,
                 })
             }
-            None => Ok(FieldValue::raw(Some(name), bytes)),
+            None => Ok(FieldValue::raw(
+                Some(format!("{name} (unregistered)")),
+                bytes,
+            )),
         },
     }
+}
+
+/// Resolve a `protocol_ref` dispatch key by probing `dispatch.on` fields in order against
+/// `dispatch.map` (first hit wins). Returns the matched key, or the first field's key when
+/// nothing matched so `default` selection still has a stable key for error messages.
+fn dispatch_key_for(dispatch: &Dispatch, ctx: &Ctx, field: &str) -> Result<String, EngineError> {
+    let mut first_key = None;
+    for name in dispatch.on.fields() {
+        let scalar = ctx
+            .scalars
+            .get(name)
+            .cloned()
+            .ok_or_else(|| EngineError::Internal {
+                field: field.to_string(),
+                reason: format!("dispatch.on references unknown field '{name}'"),
+            })?;
+        let key = scalar.dispatch_key();
+        if dispatch.map.contains_key(&key) {
+            return Ok(key);
+        }
+        first_key.get_or_insert(key);
+    }
+    first_key.ok_or_else(|| EngineError::Internal {
+        field: field.to_string(),
+        reason: "dispatch.on is empty".to_string(),
+    })
 }
 
 fn decode_variant(
@@ -654,6 +868,7 @@ fn decode_field_kind(
         FieldKind::Bytes => {
             let n = resolve_byte_length(length, field, cursor, ctx)?;
             let bytes = cursor.read_bytes(field, n)?;
+            ctx.blobs.insert(field.to_string(), bytes.to_vec());
             Ok(FieldValue::bytes(bytes))
         }
         FieldKind::String {
@@ -713,6 +928,42 @@ fn internet_checksum(data: &[u8]) -> u16 {
     !(sum as u16)
 }
 
+/// CRC-32 (IEEE 802.3, reflected) as used by Ethernet FCS and many file formats.
+fn crc32_ieee(data: &[u8]) -> u32 {
+    let mut crc = !0u32;
+    for &b in data {
+        crc ^= b as u32;
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
+}
+
+/// Build the IPv4 TCP/UDP pseudo-header (RFC 792/768) prepended to the transport
+/// segment for checksum computation. Returns `None` when enclosing-layer fields
+/// aren't in scope (e.g. TCP decoded standalone).
+fn ipv4_tcp_udp_pseudo_header(frame_len: usize, ctx: &Ctx) -> Option<Vec<u8>> {
+    let src = ctx.blobs.get("src_addr")?;
+    let dst = ctx.blobs.get("dst_addr")?;
+    if src.len() != 4 || dst.len() != 4 {
+        return None;
+    }
+    let protocol = ctx.scalars.get("protocol")?.as_u64()?;
+    let seg_len = u16::try_from(frame_len).ok()?;
+    let mut ph = Vec::with_capacity(12);
+    ph.extend_from_slice(src);
+    ph.extend_from_slice(dst);
+    ph.push(0);
+    ph.push(protocol as u8);
+    ph.extend_from_slice(&seg_len.to_be_bytes());
+    Some(ph)
+}
+
 fn compute_checksum(
     validate: &Validate,
     field: &str,
@@ -724,9 +975,11 @@ fn compute_checksum(
         .algorithm
         .clone()
         .unwrap_or_else(|| "none".to_string());
-    if algorithm == "none" || validate.pseudo_header.is_some() {
-        // `pseudo_header` recipes aren't implemented yet; surface no result rather than a
-        // decode failure, since the field itself still decoded fine.
+    if algorithm == "none" {
+        return Ok(None);
+    }
+    // UDP over IPv4 may transmit an all-zero checksum meaning "not computed" (RFC 768).
+    if validate.allow_zero_checksum && this_raw == 0 {
         return Ok(None);
     }
 
@@ -761,11 +1014,45 @@ fn compute_checksum(
             reason: "checksum range fell outside the decoded frame".to_string(),
         });
     }
+    // If the checksum field itself lies inside the validated range (ICMP-style: the
+    // checksum covers the whole message including its own bytes), zero those bytes so
+    // the field doesn't contribute to its own computation. Schemas that exclude the
+    // field via `to: { exclusive: true }` never hit this path.
     let range = &frame[start..end];
+    let mut range_buf = range.to_vec();
+    if let Some(&(cs_bit, cs_len)) = ctx.positions.get(field) {
+        if cs_bit % 8 == 0 && cs_len % 8 == 0 {
+            let cs_rel_start = (cs_bit / 8) as i64 - start as i64;
+            let cs_rel_end = ((cs_bit + cs_len) / 8) as i64 - start as i64;
+            if cs_rel_start >= 0 && cs_rel_end <= range_buf.len() as i64 {
+                for b in &mut range_buf[cs_rel_start as usize..cs_rel_end as usize] {
+                    *b = 0;
+                }
+            }
+        }
+    }
+    let range = range_buf.as_slice();
+    let mut owned: Vec<u8>;
 
     match algorithm.as_str() {
         "internet_checksum" => {
-            let computed = internet_checksum(range) as u64;
+            let data: &[u8] = if let Some(recipe) = validate.pseudo_header.as_deref() {
+                match recipe {
+                    "ipv4_tcp_udp" => {
+                        let Some(ph) = ipv4_tcp_udp_pseudo_header(frame.len(), ctx) else {
+                            // Standalone transport decode (no enclosing IPv4) — can't verify.
+                            return Ok(None);
+                        };
+                        owned = ph;
+                        owned.extend_from_slice(range);
+                        owned.as_slice()
+                    }
+                    _ => return Ok(None),
+                }
+            } else {
+                range
+            };
+            let computed = internet_checksum(data) as u64;
             Ok(Some(ChecksumResult {
                 algorithm,
                 computed,
@@ -773,6 +1060,19 @@ fn compute_checksum(
                 valid: computed == this_raw,
             }))
         }
+        "crc32" => {
+            if validate.pseudo_header.is_some() {
+                return Ok(None);
+            }
+            let computed = crc32_ieee(range) as u64;
+            Ok(Some(ChecksumResult {
+                algorithm,
+                computed,
+                expected: this_raw,
+                valid: computed == this_raw,
+            }))
+        }
+        // Unknown algorithm name: surface nothing rather than a false pass/fail.
         _ => Ok(None),
     }
 }
@@ -801,13 +1101,17 @@ fn decode_fields(
                     field: path.clone(),
                     reason: format!("when references unknown field '{}'", when.field),
                 })?;
-            if !scalar.matches(&when.equals) {
+            if !scalar.matches_condition(when) {
                 continue;
             }
         }
 
         if let Some(offset) = &f.offset {
-            cursor.seek_bits(&path, offset.byte * 8 + offset.bit as u64)?;
+            let byte = match &offset.byte {
+                OffsetByte::Literal(b) => *b,
+                OffsetByte::Field { field: offset_ref } => ctx.lookup_uint(offset_ref, &path)?,
+            };
+            cursor.seek_bits(&path, byte * 8 + offset.bit as u64)?;
         }
 
         let endian = f.endianness.unwrap_or(default_endian);
@@ -863,6 +1167,7 @@ fn decode_schema_bytes(
         registry,
         scalars: HashMap::new(),
         positions: HashMap::new(),
+        blobs: HashMap::new(),
     };
     decode_fields(
         &schema.fields,

@@ -1,7 +1,10 @@
 protocol: UDP
 description: >
-  User Datagram Protocol. `checksum` validation needs the IPv4/IPv6 pseudo-header, which
-  this engine doesn't build yet, so it is decoded but not verified (see `tcp.yaml`).
+  User Datagram Protocol. `checksum` is verified against the IPv4 pseudo-header when this
+  schema is reached from an enclosing IPv4 `protocol_ref` (see `pseudo_header`); an
+  all-zero checksum is accepted as "not computed" per RFC 768 (`allow_zero_checksum`).
+  Standalone decode (no IPv4 parent in context) skips checksum verification. `payload`
+  dispatches on either port so DNS on 53 is reached in both directions.
 fields:
   - name: src_port
     type: u16
@@ -13,10 +16,20 @@ fields:
     type: u16
     validate:
       algorithm: internet_checksum
+      allow_zero_checksum: true
       over:
         from: { field: src_port }
         to: { field: checksum, exclusive: true }
       pseudo_header: ipv4_tcp_udp
   - name: payload
-    type: bytes
+    type: protocol_ref
     length: { length_ref: length, length_adjust: -8 }
+    dispatch:
+      on: [src_port, dst_port]
+      map:
+        "53": dns
+        "67": dhcp
+        "68": dhcp
+        "546": dhcpv6
+        "547": dhcpv6
+      default: raw

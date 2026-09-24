@@ -1,5 +1,5 @@
 protocol: Ethernet
-description: "Ethernet II framing (DIX), no 802.1Q tags"
+description: "Ethernet II framing (DIX); dispatches IPv4/ARP/IPv6/VLAN (802.1Q + QinQ)"
 fields:
   - name: dst_mac
     type: bytes
@@ -14,6 +14,8 @@ fields:
       0x0800: IPv4
       0x0806: ARP
       0x86DD: IPv6
+      0x8100: VLAN
+      0x88A8: VLAN
   - name: payload
     type: protocol_ref
     length: { bytes: until_end }
@@ -21,4 +23,7 @@ fields:
       on: ether_type
       map:
         IPv4: ipv4
+        ARP: arp
+        IPv6: ipv6
+        VLAN: vlan
       default: raw

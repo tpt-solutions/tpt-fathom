@@ -1,0 +1,44 @@
+protocol: IPv6
+description: >
+  Internet Protocol version 6 (RFC 8200). Simplification: extension headers (Hop-by-Hop,
+  Routing, Fragment, …) are not walked — `next_header` dispatches only the common
+  TCP/UDP/ICMP cases directly; any other next-header value leaves `payload` raw. The
+  4-bit version / 8-bit traffic class / 20-bit flow label share one 32-bit flags field
+  (same layout approach as `ipv4.yaml`'s `version_ihl`). There is no IPv6 header checksum.
+fields:
+  - name: version_tc_flow
+    type: flags
+    length: { bytes: 4 }
+    bits:
+      - name: version
+        bits: [28, 31]
+      - name: traffic_class
+        bits: [20, 27]
+      - name: flow_label
+        bits: [0, 19]
+  - name: payload_length
+    type: u16
+  - name: next_header
+    type: enum
+    base_type: u8
+    values:
+      6: TCP
+      17: UDP
+    default: Unknown
+  - name: hop_limit
+    type: u8
+  - name: src_addr
+    type: bytes
+    length: { bytes: 16 }
+  - name: dst_addr
+    type: bytes
+    length: { bytes: 16 }
+  - name: payload
+    type: protocol_ref
+    length: { length_ref: payload_length }
+    dispatch:
+      on: next_header
+      map:
+        TCP: tcp
+        UDP: udp
+      default: raw

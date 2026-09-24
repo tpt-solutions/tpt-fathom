@@ -4,15 +4,15 @@ description: >
   decode() call — the 9-byte frame header plus that frame's own `length`-byte payload — and
   does not reassemble a byte stream containing several back-to-back frames, since
   fathom-engine's decode() is stateless/single-buffer and the Declarative Schema format has
-  no runtime-condition repeat construct (only `count`/`count_ref`/`until: end_of_field`, all
-  known up front) to express "keep reading frames until the buffer runs out". HEADERS/
-  PUSH_PROMISE/CONTINUATION frames carry an HPACK-compressed header block; HPACK's dynamic
-  table and prefix-coded integers/Huffman strings have no analog in this declarative,
-  length-based format, so the header block (and any trailing padding, when PADDED is set) is
-  exposed as opaque `header_block_fragment` bytes rather than decompressed — the same
-  approach `dns.yaml` takes for compressed label pointers. The `flags` byte's bit meanings
-  are frame-type-dependent per RFC 7540 (e.g. bit 0 is END_STREAM for DATA/HEADERS but ACK
-  for SETTINGS/PING); only the bits this schema branches on are named.
+  no multi-message/linked-list repeat (only `count`/`count_ref`/`until: end_of_field`/
+  `stop_when`, all single-buffer) to express "keep reading frames until the buffer runs
+  out". HEADERS/PUSH_PROMISE/CONTINUATION frames carry an HPACK-compressed header block;
+  HPACK's dynamic table and prefix-coded integers/Huffman strings have no analog in this
+  declarative, length-based format, so the header block (and any trailing padding, when
+  PADDED is set) is exposed as opaque `header_block_fragment` bytes rather than
+  decompressed. The `flags` byte's bit meanings are frame-type-dependent per RFC 7540
+  (e.g. bit 0 is END_STREAM for DATA/HEADERS but ACK for SETTINGS/PING); only the bits this
+  schema branches on are named.
 endianness: big
 fields:
   - name: length

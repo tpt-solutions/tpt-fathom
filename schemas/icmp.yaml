@@ -1,0 +1,39 @@
+protocol: ICMP
+description: >
+  Internet Control Message Protocol for IPv4 (RFC 792). `checksum` covers the entire ICMP
+  message (type through end of payload). Simplification: the 4-byte "rest of header" is
+  exposed as opaque `rest_of_header` bytes rather than typed per message type (echo
+  identifier/sequence, redirect gateway, …) — those layouts are type-dependent overlays
+  the sequential field list can't express without a `variant` case per type. ICMPv6
+  (RFC 4443) is a separate protocol with its own checksum recipe and is not this schema.
+fields:
+  - name: type
+    type: enum
+    base_type: u8
+    values:
+      0: echo_reply
+      3: destination_unreachable
+      4: source_quench
+      5: redirect
+      8: echo_request
+      11: time_exceeded
+      12: parameter_problem
+    default: Unknown
+  - name: code
+    type: u8
+  - name: checksum
+    type: u16
+    validate:
+      algorithm: internet_checksum
+      # ICMP checksum covers the entire message (RFC 792), including the checksum
+      # field itself. The engine zeroes the checksum field's bytes before computing
+      # when they fall inside the range.
+      over:
+        from: { field: type }
+        to: { field: payload }
+  - name: rest_of_header
+    type: bytes
+    length: { bytes: 4 }
+  - name: payload
+    type: bytes
+    length: { bytes: until_end }

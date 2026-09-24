@@ -1,0 +1,31 @@
+name: Feature request
+description: New CLI/GUI capability, UX improvement, or engine/schema-format feature
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What are you trying to do that Fathom can't do today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Ideal CLI flags, GUI interaction, or schema syntax (if relevant).
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Workarounds, Wireshark behavior you're comparing to, etc.
+  - type: checkboxes
+    id: contribution
+    attributes:
+      label: Contribution model
+      options:
+        - label: I understand external PRs are not accepted right now; I want maintainers to pick this up from this issue.
+          required: true

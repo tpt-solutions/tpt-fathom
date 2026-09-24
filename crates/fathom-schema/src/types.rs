@@ -55,14 +55,27 @@ pub enum EnumKey {
 pub enum StringEncoding {
     Utf8,
     Ascii,
+    Utf16Le,
+    Utf16Be,
 }
 
 /// An absolute seek position, relative to the start of the current protocol frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+///
+/// `byte` is either a load-time literal or a decode-time reference to an earlier
+/// integer field (e.g. SMB2's `security_buffer_offset`).
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct Offset {
-    pub byte: u64,
+    pub byte: OffsetByte,
     #[serde(default)]
     pub bit: u32,
+}
+
+/// The target byte position of an [`Offset`]: a constant, or an earlier integer field.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum OffsetByte {
+    Literal(u64),
+    Field { field: String },
 }
 
 /// A value for a `bytes:` length that may be a fixed count or the `until_end` sentinel.
@@ -85,9 +98,24 @@ pub enum Length {
     },
     LengthRef {
         length_ref: String,
+        /// Multiply the referenced value before applying `length_adjust`
+        /// (e.g. IHL is in 32-bit words: `length_ref: ihl, length_scale: 4,
+        /// length_adjust: -20` gives the options byte count). Default 1.
+        #[serde(default = "default_length_scale")]
+        length_scale: u64,
         #[serde(default)]
         length_adjust: i64,
     },
+    /// Consume bytes from the current cursor up to an absolute byte offset (from the
+    /// start of the current protocol frame) given by an earlier integer field — e.g.
+    /// IPv4 `payload` after variable-length `options`: `until_ref: total_length`.
+    UntilRef {
+        until_ref: String,
+    },
+}
+
+fn default_length_scale() -> u64 {
+    1
 }
 
 /// A single bit, or an inclusive range of bits, within a `flags` field.
@@ -115,9 +143,25 @@ pub struct VariantCase {
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum Repeat {
-    Count { count: u64 },
-    CountRef { count_ref: String },
-    Until { until: UntilKind },
+    Count {
+        count: u64,
+    },
+    CountRef {
+        count_ref: String,
+    },
+    /// `until: end_of_field` (repeat to the array's declared `length`), optionally
+    /// stopping early after an element where `stop_when` matches — any remaining
+    /// bytes of that length are consumed as trailing pad.
+    Until {
+        until: UntilKind,
+        #[serde(default)]
+        stop_when: Option<Box<Condition>>,
+    },
+    /// Repeat until `stop_when` matches an element (inclusive) or the frame ends.
+    /// No pre-known length — for self-delimiting sequences (DNS label runs).
+    UntilStop {
+        stop_when: Condition,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -137,10 +181,31 @@ pub struct ElementSchema {
     pub endianness: Option<Endianness>,
 }
 
+/// One or more earlier integer/enum fields consulted by a `protocol_ref` dispatch.
+///
+/// YAML accepts either a single field name (`on: ether_type`) or a list probed in order
+/// (`on: [src_port, dst_port]`), so a payload can match either direction of a flow.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum DispatchOn {
+    One(String),
+    Many(Vec<String>),
+}
+
+impl DispatchOn {
+    /// Every field name this dispatch consults, in probe order.
+    pub fn fields(&self) -> Vec<&str> {
+        match self {
+            DispatchOn::One(s) => vec![s.as_str()],
+            DispatchOn::Many(v) => v.iter().map(String::as_str).collect(),
+        }
+    }
+}
+
 /// Where a `protocol_ref` field sends its remaining bytes.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct Dispatch {
-    pub on: String,
+    pub on: DispatchOn,
     pub map: HashMap<String, String>,
     #[serde(default)]
     pub default: Option<String>,
@@ -167,9 +232,13 @@ pub struct Validate {
     pub over: ChecksumRange,
     #[serde(default)]
     pub pseudo_header: Option<String>,
+    /// Treat an all-zero checksum field as "not computed" (UDP over IPv4, RFC 768)
+    /// instead of comparing it to the recomputed value.
+    #[serde(default)]
+    pub allow_zero_checksum: bool,
 }
 
-/// A literal compared against a decoded value in a `when:` condition.
+/// A literal compared against a decoded value in a `when:`/`stop_when:` condition.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum ConditionValue {
@@ -178,10 +247,19 @@ pub enum ConditionValue {
     Str(String),
 }
 
+/// The comparison performed by a [`Condition`]: exactly one of `equals`/`not_equals`.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum ConditionOp {
+    Equals { equals: ConditionValue },
+    NotEquals { not_equals: ConditionValue },
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct Condition {
     pub field: String,
-    pub equals: ConditionValue,
+    #[serde(flatten)]
+    pub op: ConditionOp,
 }
 
 /// The type-specific payload of a [`Field`], selected by its `type:` tag.

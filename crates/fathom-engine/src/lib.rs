@@ -4,6 +4,27 @@
 //! All decode failures (truncated input, dangling dispatch, unterminated strings, ...)
 //! surface as [`EngineError`] — nothing here panics or performs unchecked indexing on
 //! attacker-controlled bytes.
+//!
+//! # Example
+//!
+//! ```
+//! use fathom_engine::{SchemaRegistry, decode};
+//! use fathom_schema::load_str;
+//!
+//! let schema = load_str(r#"
+//! protocol: Demo
+//! fields:
+//!   - name: length
+//!     type: u16
+//!   - name: body
+//!     type: bytes
+//!     length: { bytes: until_end }
+//! "#).unwrap();
+//!
+//! let registry = SchemaRegistry::new();
+//! let fields = decode(&schema, &[0x00, 0x03, b'a', b'b', b'c'], &registry).unwrap();
+//! assert_eq!(fields.len(), 2);
+//! ```
 
 mod cursor;
 mod decode;

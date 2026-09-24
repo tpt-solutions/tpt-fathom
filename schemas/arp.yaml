@@ -1,0 +1,46 @@
+protocol: ARP
+description: >
+  Address Resolution Protocol (RFC 826). `sender_mac`/`target_mac` are sized from
+  `hardware_size` and `sender_ip`/`target_ip` from `protocol_size` via `length_ref`
+  (both are byte counts on the wire). Non-Ethernet/IPv4 shapes decode with the
+  length-driven addresses; trailing Ethernet padding (frames shorter than 60 bytes)
+  is exposed as `padding`.
+fields:
+  - name: hardware_type
+    type: enum
+    base_type: u16
+    values:
+      1: Ethernet
+    default: Unknown
+  - name: protocol_type
+    type: enum
+    base_type: u16
+    values:
+      0x0800: IPv4
+    default: Unknown
+  - name: hardware_size
+    type: u8
+  - name: protocol_size
+    type: u8
+  - name: opcode
+    type: enum
+    base_type: u16
+    values:
+      1: request
+      2: reply
+    default: Unknown
+  - name: sender_mac
+    type: bytes
+    length: { length_ref: hardware_size }
+  - name: sender_ip
+    type: bytes
+    length: { length_ref: protocol_size }
+  - name: target_mac
+    type: bytes
+    length: { length_ref: hardware_size }
+  - name: target_ip
+    type: bytes
+    length: { length_ref: protocol_size }
+  - name: padding
+    type: bytes
+    length: { bytes: until_end }

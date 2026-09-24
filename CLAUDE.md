@@ -78,15 +78,17 @@ Five workspace crates, each with one job, layered strictly in this order (no cyc
   `CaptureError` in live-capture paths only — file-mode decoding is unaffected even with
   no Npcap present at all.
 - **`fathom-cli`** — thin composition root: reads a file or opens a live stream via
-  `fathom-capture`, decodes each frame starting from the embedded `ethernet.yaml` via
-  `fathom-engine`, prints an indented tree or JSON/JSON-Lines. Protocol schemas below
-  Ethernet are baked in via `include_str!("../../../schemas/*.yaml")` and loaded once into
-  a `SchemaRegistry` at startup, not read from disk at runtime.
+  `fathom-capture`, decodes each frame starting from the bundled start schema (Ethernet by
+  default, or the capture's link type when known) via `fathom-engine`, prints an indented
+  tree or JSON/JSON-Lines/YAML. Protocol schemas live in `crates/fathom-bundled`
+  (`include_str!`) and are shared with the GUI.
 - **`fathom-gui`** — `eframe`/`egui` desktop app, same decode path as the CLI
   (`app.rs`: packet list + hex dump + field-tree pane; `capture.rs`: live capture on a
   background thread with its own tokio runtime, forwarding decoded frames to the UI thread
-  over `mpsc` and waking it via `egui::Context::request_repaint`; `schemas.rs`: the same
-  embedded-schema registry approach as the CLI).
+  over `mpsc` and waking it via `egui::Context::request_repaint`; `schemas.rs`: re-exports
+  `fathom-bundled`).
+- **`fathom-bundled`** — compile-time embedded `schemas/*.yaml` + the single
+  `dispatch_registry()` / `ethernet_schema()` used by both frontends.
 
 Decode dispatch across layers happens two ways — know which one a given schema field uses:
 `protocol_ref` hands remaining bytes to a *different* schema file (e.g. IPv4 -> TCP/UDP,
@@ -108,11 +110,12 @@ own README documents the required human-review pass before a draft goes into `sc
 
 ### Adding a new protocol schema
 
-1. Write `schemas/<name>.yaml` per `docs/SCHEMA.md` (or draft one via `tools/ai-extractor`
-   and review it — see that tool's README).
+1. Copy `schemas/_template.yaml` -> `schemas/<name>.yaml` per `docs/SCHEMA.md` (or draft
+   via `tools/ai-extractor` and review — see that tool's README).
 2. Add fixtures the way `tests/fixtures/gen_fixtures.py` does for existing protocols.
 3. Add an integration test in `tests/integration/tests/` decoding the fixture and asserting
    on the resulting field tree (see `protocol_fixtures.rs`/`http2_smb_fixtures.rs`).
-4. If it needs to be reachable from Ethernet by default, embed it in `fathom-cli`'s and
-   `fathom-gui`'s schema registry (`include_str!` + `registry.insert(...)`) and wire up its
-   dispatch `map` entry in the parent protocol's schema (e.g. IPv4's `protocol` field).
+4. If it needs to be reachable from the start schema by default, register it in
+   `crates/fathom-bundled/src/lib.rs` (`schema_by_name` / `dispatch_registry`) — shared by
+   CLI and GUI — and wire up its dispatch `map` entry in the parent schema (e.g. IPv4's
+   `protocol` field for TCP/UDP, or TCP/UDP `payload` for port-based dispatch).

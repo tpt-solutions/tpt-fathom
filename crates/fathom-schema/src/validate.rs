@@ -9,7 +9,8 @@ use std::collections::HashMap;
 
 use crate::error::ValidationError;
 use crate::types::{
-    BitRange, BytesValue, EnumKey, Field, FieldKind, Length, Repeat, Schema, UntilKind,
+    BitRange, BytesValue, Condition, EnumKey, Field, FieldKind, Length, OffsetByte, Repeat, Schema,
+    UntilKind,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,7 +120,18 @@ fn collect_symbols(
                 collect_symbols(fields, &path, order, symbols, errors);
                 TypeInfo::Other
             }
-            FieldKind::Array { .. } => TypeInfo::Other,
+            FieldKind::Array { element, .. } => {
+                // Element struct fields are addressable as `<array>.element.<name>` for
+                // `length_ref`/`when`/`stop_when` made from inside the element.
+                if let FieldKind::Struct {
+                    fields: element_fields,
+                } = &element.kind
+                {
+                    let elem_path = path_of(&path, "element");
+                    collect_symbols(element_fields, &elem_path, order, symbols, errors);
+                }
+                TypeInfo::Other
+            }
             FieldKind::ProtocolRef { .. } => TypeInfo::Other,
             FieldKind::Variant { cases, default, .. } => {
                 for case in cases.values() {
@@ -213,7 +225,10 @@ fn check_length(
                 field: field_path.to_string(),
             }),
         },
-        Length::LengthRef { length_ref, .. } => {
+        Length::LengthRef { length_ref, .. }
+        | Length::UntilRef {
+            until_ref: length_ref,
+        } => {
             require_earlier_integer(field_path, length_ref, field_order, symbols, errors);
         }
     }
@@ -226,6 +241,28 @@ fn is_until_end(length: &Length) -> bool {
             bytes: BytesValue::Symbol(s)
         } if s == "until_end"
     )
+}
+
+/// `stop_when` names a field of the array's *element* (local name), not a schema-root path.
+fn check_element_condition(
+    array_path: &str,
+    element: &crate::types::ElementSchema,
+    cond: &Condition,
+    symbols: &HashMap<String, Symbol>,
+    errors: &mut Vec<ValidationError>,
+) {
+    let FieldKind::Struct { fields } = &element.kind else {
+        // Scalar/non-struct elements have no named subfields to match against.
+        return;
+    };
+    let elem_path = path_of(array_path, "element");
+    let full = path_of(&elem_path, &cond.field);
+    if !symbols.contains_key(&full) && !fields.iter().any(|f| f.name == cond.field) {
+        errors.push(ValidationError::UnknownFieldRef {
+            field: array_path.to_string(),
+            reference: cond.field.clone(),
+        });
+    }
 }
 
 fn check_bit_ranges(
@@ -325,6 +362,12 @@ fn check_fields(
             require_exists(&path, &when.field, symbols, errors);
         }
 
+        if let Some(offset) = &field.offset {
+            if let OffsetByte::Field { field: offset_ref } = &offset.byte {
+                require_earlier_integer(&path, offset_ref, field_order, symbols, errors);
+            }
+        }
+
         if let Some(validate) = &field.validate {
             require_exists(&path, &validate.over.from.field, symbols, errors);
             require_exists(&path, &validate.over.to.field, symbols, errors);
@@ -347,12 +390,19 @@ fn check_fields(
                     }
                     Repeat::Until {
                         until: UntilKind::EndOfField,
+                        stop_when,
                     } => {
                         if field.length.is_none() {
                             errors.push(ValidationError::UntilEndOfFieldWithoutLength {
                                 field: path.clone(),
                             });
                         }
+                        if let Some(cond) = stop_when {
+                            check_element_condition(&path, element, cond, symbols, errors);
+                        }
+                    }
+                    Repeat::UntilStop { stop_when } => {
+                        check_element_condition(&path, element, stop_when, symbols, errors);
                     }
                     Repeat::Count { .. } => {}
                 }
@@ -365,9 +415,18 @@ fn check_fields(
                         errors,
                     );
                 }
+                if let FieldKind::Struct {
+                    fields: element_fields,
+                } = &element.kind
+                {
+                    let elem_path = path_of(&path, "element");
+                    check_fields(element_fields, &elem_path, symbols, errors);
+                }
             }
             FieldKind::ProtocolRef { dispatch } => {
-                require_earlier_integer(&path, &dispatch.on, field_order, symbols, errors);
+                for on in dispatch.on.fields() {
+                    require_earlier_integer(&path, on, field_order, symbols, errors);
+                }
                 if dispatch.map.is_empty() {
                     errors.push(ValidationError::EmptyDispatchMap {
                         field: path.clone(),

@@ -1126,10 +1126,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f1f227452a390804cdb637b74a86990f2a7d7ba4b7d5693aac9b4dd6defd8d6"
 
 [[package]]
-name = "fathom-capture"
+name = "fathom-bundled"
 version = "0.1.0"
 dependencies = [
  "fathom-engine",
+ "fathom-schema",
+]
+
+[[package]]
+name = "fathom-capture"
+version = "0.1.0"
+dependencies = [
  "futures",
  "libloading",
  "pcap",
@@ -1142,12 +1149,14 @@ dependencies = [
 name = "fathom-cli"
 version = "0.1.0"
 dependencies = [
+ "fathom-bundled",
  "fathom-capture",
  "fathom-engine",
  "fathom-schema",
  "futures",
  "serde",
  "serde_json",
+ "serde_yaml",
  "tokio",
 ]
 
@@ -1170,11 +1179,13 @@ dependencies = [
  "eframe",
  "egui",
  "egui_extras",
+ "fathom-bundled",
  "fathom-capture",
  "fathom-engine",
  "fathom-schema",
  "futures",
  "rfd",
+ "serde_json",
  "tokio",
 ]
 

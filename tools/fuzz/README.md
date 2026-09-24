@@ -1,9 +1,9 @@
 # Fuzz input generator
 
 `fuzz_gen.py` builds a corpus of malformed/truncated packets covering the schemas in
-`schemas/` (Ethernet, IPv4, TCP, UDP, DNS) and packs them into a single classic-pcap file,
-`fuzz_corpus.pcap`, for manual runs against `fathom-cli` to confirm the engine never panics
-or exhibits undefined behavior on garbage input.
+`schemas/` (Ethernet, IPv4, TCP, UDP, DNS, HTTP/2, SMB2, VLAN/QinQ) and packs them into
+a single classic-pcap file, `fuzz_corpus.pcap`, for manual runs against `fathom-cli` to
+confirm the engine never panics or exhibits undefined behavior on garbage input.
 
 No scapy dependency — it wasn't installed in this project's dev environment, and the
 existing fixture generators (`tests/fixtures/gen_fixtures.py`) already hand-build frames
@@ -11,8 +11,9 @@ with `struct`, so this script follows the same convention.
 
 ## What it generates
 
-Starting from three well-formed seed frames (Ethernet+IPv4+TCP, Ethernet+IPv4+UDP,
-Ethernet+IPv4+UDP+DNS), it produces:
+Starting from seven well-formed seed frames (Ethernet+IPv4+TCP, Ethernet+IPv4+UDP,
+Ethernet+IPv4+UDP+DNS, Ethernet+IPv4+TCP+HTTP2, Ethernet+IPv4+TCP+SMB2,
+Ethernet+VLAN+IPv4+TCP, Ethernet+QinQ+IPv4+UDP), it produces:
 
 - **Truncations**: every prefix length from 0 bytes up to the full frame, the single
   most likely place for off-by-one bounds bugs in length-prefixed/offset-driven fields.
@@ -54,6 +55,7 @@ stderr, which is the fastest way to locate the offending decode path.
 
 ## Last confirmed run
 
-2026-07-08, corpus of 894 packets (from 3 seed frames): exit code `0` in both tree and
-`--json` modes, JSON output parsed cleanly, zero panics. 213 packets correctly reported a
-decode error (truncated/malformed input rejected safely); 681 decoded without error.
+2026-09-24, corpus regenerated with HTTP/2 + SMB2 + VLAN/QinQ seeds added — see CI fuzz
+smoke step (`.github/workflows/ci.yml`) for the automated exit-code + JSON-parse check on
+every push. Manual run same day: 2158 packets, exit code `0` in both tree and `--json`
+modes, JSON output parsed cleanly, zero panics.

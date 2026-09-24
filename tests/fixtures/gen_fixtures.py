@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Generates the raw-frame fixtures in this directory.
 
-These are raw link/network-layer frame bytes, NOT .pcap/.pcapng containers — fathom-capture
-(file/live capture) doesn't exist yet (Phase 7), so integration tests decode these bytes
-directly against fathom-schema/fathom-engine. Re-run this script (`python3 gen_fixtures.py`)
-if the schemas in `schemas/` change shape.
+These are raw link/network-layer frame bytes, NOT .pcap/.pcapng containers. Integration
+tests decode these bytes directly against fathom-schema/fathom-engine. Re-run this script
+(`python3 gen_fixtures.py`) if the schemas in `schemas/` change shape.
 """
 import struct
 from pathlib import Path
@@ -33,20 +32,53 @@ def ipv4_header(protocol: int, total_length: int, src: bytes, dst: bytes) -> byt
     return head + struct.pack("!H", checksum) + src + dst
 
 
-def tcp_header(src_port: int, dst_port: int, payload_len: int) -> bytes:
+def ipv4_pseudo_header(src: bytes, dst: bytes, protocol: int, seg_len: int) -> bytes:
+    return src + dst + bytes([0, protocol]) + struct.pack("!H", seg_len)
+
+
+def tcp_header(
+    src_port: int,
+    dst_port: int,
+    segment_len: int,
+    src_ip: bytes,
+    dst_ip: bytes,
+    *,
+    set_syn: bool = True,
+) -> bytes:
     seq = 0x00000001
     ack = 0x00000000
     data_offset_words = 5
-    offset_flags = (data_offset_words << 12) | 0x0002  # SYN set
+    offset_flags = (data_offset_words << 12) | (0x0002 if set_syn else 0)
     window = 0xFFFF
     urgent = 0x0000
-    checksum = 0x0000  # not verified (needs pseudo-header); leave as a placeholder
-    return struct.pack("!HHIIHHHH", src_port, dst_port, seq, ack, offset_flags, window, checksum, urgent)
+    checksum = 0x0000
+    head = struct.pack(
+        "!HHIIHHHH",
+        src_port, dst_port, seq, ack, offset_flags, window, checksum, urgent,
+    )
+    ph = ipv4_pseudo_header(src_ip, dst_ip, 6, segment_len)
+    checksum = internet_checksum(ph + head)
+    if checksum == 0:
+        checksum = 0xFFFF
+    return struct.pack(
+        "!HHIIHHHH",
+        src_port, dst_port, seq, ack, offset_flags, window, checksum, urgent,
+    )
+
+
+def tcp_header_bad_checksum(
+    src_port: int, dst_port: int, src_ip: bytes, dst_ip: bytes, segment_len: int
+) -> bytes:
+    """Same layout as tcp_header but with a deliberately wrong checksum."""
+    good = tcp_header(src_port, dst_port, segment_len, src_ip, dst_ip)
+    bad_cs = (struct.unpack("!H", good[16:18])[0] ^ 0xFFFF) or 0x1234
+    return good[:16] + struct.pack("!H", bad_cs) + good[18:]
 
 
 def udp_header(src_port: int, dst_port: int, payload: bytes) -> bytes:
+    # Checksum left 0 (= "not computed", accepted for IPv4 by allow_zero_checksum).
     length = 8 + len(payload)
-    checksum = 0x0000  # not verified (needs pseudo-header)
+    checksum = 0x0000
     return struct.pack("!HHHH", src_port, dst_port, length, checksum)
 
 
@@ -56,30 +88,195 @@ def ethernet_header(ether_type: int, dst_mac: bytes, src_mac: bytes) -> bytes:
 
 DST_MAC = bytes.fromhex("aabbccddeeff")
 SRC_MAC = bytes.fromhex("112233445566")
+IP_A = bytes([10, 0, 0, 1])
+IP_B = bytes([10, 0, 0, 2])
+IP_C = bytes([10, 0, 0, 3])
+IP_D = bytes([10, 0, 0, 4])
 
 
 def build_ethernet_ipv4_tcp() -> bytes:
     payload = b"GET / HTTP/1.0\r\n\r\n"
-    tcp = tcp_header(51000, 80, len(payload)) + payload
-    ip = ipv4_header(protocol=6, total_length=20 + len(tcp), src=bytes([10, 0, 0, 1]), dst=bytes([10, 0, 0, 2])) + tcp
+    tcp = tcp_header(51000, 80, 20 + len(payload), IP_A, IP_B) + payload
+    ip = ipv4_header(protocol=6, total_length=20 + len(tcp), src=IP_A, dst=IP_B) + tcp
+    return ethernet_header(0x0800, DST_MAC, SRC_MAC) + ip
+
+
+def build_ethernet_ipv4_tcp_options() -> bytes:
+    """IPv4 with IHL=6 (4 bytes of NOP options) ahead of a TCP SYN."""
+    tcp = tcp_header(51000, 80, 20, IP_A, IP_B)
+    options = b"\x01\x01\x01\x01"  # four NOPs
+    version_ihl = 0x46
+    head = struct.pack(
+        "!BBHHHBB",
+        version_ihl,
+        0x00,
+        24 + len(tcp),
+        0xABCD,
+        0x4000,
+        64,
+        6,
+    )
+    checksum = internet_checksum(head)
+    ip = head + struct.pack("!H", checksum) + IP_A + IP_B + options + tcp
     return ethernet_header(0x0800, DST_MAC, SRC_MAC) + ip
 
 
 def build_ethernet_ipv4_udp() -> bytes:
+    # Non-DNS ports so UDP payload stays opaque (DNS dispatch is exercised separately).
     payload = b"hello-udp"
+    udp = udp_header(12345, 9999, payload) + payload
+    ip = ipv4_header(protocol=17, total_length=20 + len(udp), src=IP_C, dst=IP_D) + udp
+    return ethernet_header(0x0800, DST_MAC, SRC_MAC) + ip
+
+
+def build_ethernet_ipv4_udp_dns() -> bytes:
+    payload = build_dns_query()
     udp = udp_header(53000, 53, payload) + payload
-    ip = ipv4_header(protocol=17, total_length=20 + len(udp), src=bytes([10, 0, 0, 3]), dst=bytes([10, 0, 0, 4])) + udp
+    ip = ipv4_header(protocol=17, total_length=20 + len(udp), src=IP_C, dst=IP_D) + udp
+    return ethernet_header(0x0800, DST_MAC, SRC_MAC) + ip
+
+
+def build_ethernet_ipv4_tcp_smb() -> bytes:
+    payload = build_smb2_negotiate_request()
+    tcp = tcp_header(50000, 445, 20 + len(payload), IP_A, IP_B) + payload
+    ip = ipv4_header(protocol=6, total_length=20 + len(tcp), src=IP_A, dst=IP_B) + tcp
+    return ethernet_header(0x0800, DST_MAC, SRC_MAC) + ip
+
+
+def build_ethernet_ipv4_tcp_bad_checksum() -> bytes:
+    payload = b"xx"
+    seg_len = 20 + len(payload)
+    tcp = tcp_header_bad_checksum(51000, 80, IP_A, IP_B, seg_len) + payload
+    ip = ipv4_header(protocol=6, total_length=20 + len(tcp), src=IP_A, dst=IP_B) + tcp
     return ethernet_header(0x0800, DST_MAC, SRC_MAC) + ip
 
 
 def build_tcp_only() -> bytes:
     payload = b"ok"
-    return tcp_header(12345, 443, len(payload)) + payload
+    return tcp_header(12345, 443, 20 + len(payload), IP_A, IP_B) + payload
 
 
 def build_udp_only() -> bytes:
     payload = b"ping"
     return udp_header(34567, 7, payload) + payload
+
+
+def ipv6_header(next_header: int, payload_length: int, src: bytes, dst: bytes) -> bytes:
+    # version=6, traffic_class=0, flow_label=0 -> 0x60000000
+    version_tc_flow = 0x60000000
+    hop_limit = 64
+    return (
+        struct.pack("!IHBB", version_tc_flow, payload_length, next_header, hop_limit)
+        + src
+        + dst
+    )
+
+
+IP6_A = bytes.fromhex("20010db8000000000000000000000001")
+IP6_B = bytes.fromhex("20010db8000000000000000000000002")
+
+
+def build_ethernet_ipv6_udp() -> bytes:
+    payload = b"hello-v6"
+    udp = udp_header(12345, 9999, payload) + payload
+    ip6 = ipv6_header(next_header=17, payload_length=len(udp), src=IP6_A, dst=IP6_B) + udp
+    return ethernet_header(0x86DD, DST_MAC, SRC_MAC) + ip6
+
+
+def build_ethernet_arp_request() -> bytes:
+    # Ethernet/IPv4 who-has 10.0.0.2 tell 10.0.0.1, padded to 46-byte min payload.
+    body = struct.pack("!HHBBH", 1, 0x0800, 6, 4, 1)  # hw=Ethernet, proto=IPv4, op=request
+    body += SRC_MAC + IP_A + bytes(6) + IP_B
+    body += b"\x00" * 18  # Ethernet minimum-frame padding
+    return ethernet_header(0x0806, DST_MAC, SRC_MAC) + body
+
+
+def build_dhcp_discover() -> bytes:
+    # BOOTP/DHCP client request: op=1, htype=Ethernet, hlen=6, xid=0x12345678.
+    op, htype, hlen, hops = 1, 1, 6, 0
+    xid = 0x12345678
+    secs, flags = 0, 0x8000  # broadcast
+    ciaddr = yiaddr = siaddr = giaddr = bytes(4)
+    chaddr = SRC_MAC + bytes(10)
+    sname = bytes(64)
+    file = bytes(128)
+    cookie = bytes.fromhex("63825363")
+    # Minimal options: message type DHCPDISCOVER (53/1/1), parameter list, end.
+    options = bytes([53, 1, 1, 55, 4, 1, 3, 6, 15, 255])
+    body = struct.pack(
+        "!BBBBIHH", op, htype, hlen, hops, xid, secs, flags
+    )
+    body += ciaddr + yiaddr + siaddr + giaddr + chaddr + sname + file + cookie + options
+    udp = udp_header(68, 67, body) + body
+    ip = ipv4_header(protocol=17, total_length=20 + len(udp), src=IP_A, dst=IP_B) + udp
+    return ethernet_header(0x0800, DST_MAC, SRC_MAC) + ip
+
+
+def build_ethernet_ipv6_dhcpv6_solicit() -> bytes:
+    # Minimal DHCPv6 SOLICIT (msg_type=1) + empty transaction id + end option.
+    body = bytes([1, 0x12, 0x34, 0x56]) + bytes([0, 1, 0, 0])  # type, xid, option END
+    udp = udp_header(546, 547, body) + body
+    ip6 = ipv6_header(next_header=17, payload_length=len(udp), src=IP6_A, dst=IP6_B) + udp
+    return ethernet_header(0x86DD, DST_MAC, SRC_MAC) + ip6
+
+
+def build_ethernet_ipv4_icmp_echo() -> bytes:
+    # Echo request: type=8 code=0, id=0x0001 seq=0x0001, payload "abcd".
+    rest = struct.pack("!HH", 1, 1)
+    data = b"abcd"
+    icmp_wo_cs = struct.pack("!BB", 8, 0) + b"\x00\x00" + rest + data
+    cs = internet_checksum(icmp_wo_cs)
+    icmp = struct.pack("!BBH", 8, 0, cs) + rest + data
+    ip = ipv4_header(protocol=1, total_length=20 + len(icmp), src=IP_A, dst=IP_B) + icmp
+    return ethernet_header(0x0800, DST_MAC, SRC_MAC) + ip
+
+
+def build_ethernet_ipv4_tcp_http() -> bytes:
+    payload = b"GET /index.html HTTP/1.1\r\nHost: example.com\r\n\r\n"
+    tcp = tcp_header(51000, 80, 20 + len(payload), IP_A, IP_B) + payload
+    ip = ipv4_header(protocol=6, total_length=20 + len(tcp), src=IP_A, dst=IP_B) + tcp
+    return ethernet_header(0x0800, DST_MAC, SRC_MAC) + ip
+
+
+def build_ethernet_ipv4_tcp_tls() -> bytes:
+    # Single TLS 1.2 handshake record (type=22, version=0x0303), opaque body.
+    body = bytes(range(32))
+    record = struct.pack("!BHH", 22, 0x0303, len(body)) + body
+    tcp = tcp_header(51000, 443, 20 + len(record), IP_A, IP_B) + record
+    ip = ipv4_header(protocol=6, total_length=20 + len(tcp), src=IP_A, dst=IP_B) + tcp
+    return ethernet_header(0x0800, DST_MAC, SRC_MAC) + ip
+
+
+def vlan_tci(pcp: int, dei: int, vid: int) -> bytes:
+    return struct.pack("!H", ((pcp & 7) << 13) | ((dei & 1) << 12) | (vid & 0x0FFF))
+
+
+def build_ethernet_vlan_ipv4_tcp() -> bytes:
+    # 802.1Q: TPID 0x8100, VID 100, then normal IPv4/TCP HTTP.
+    payload = b"GET / HTTP/1.0\r\n\r\n"
+    tcp = tcp_header(51000, 80, 20 + len(payload), IP_A, IP_B) + payload
+    ip = ipv4_header(protocol=6, total_length=20 + len(tcp), src=IP_A, dst=IP_B) + tcp
+    return (
+        ethernet_header(0x8100, DST_MAC, SRC_MAC)
+        + vlan_tci(pcp=0, dei=0, vid=100)
+        + struct.pack("!H", 0x0800)
+        + ip
+    )
+
+
+def build_ethernet_qinq_ipv4_udp() -> bytes:
+    # 802.1ad outer (0x88a8) + 802.1Q inner (0x8100) stacked tags, then IPv4/UDP.
+    payload = b"hello-qinq"
+    udp = udp_header(12345, 9999, payload) + payload
+    ip = ipv4_header(protocol=17, total_length=20 + len(udp), src=IP_A, dst=IP_B) + udp
+    return (
+        ethernet_header(0x88A8, DST_MAC, SRC_MAC)
+        + vlan_tci(pcp=5, dei=0, vid=10)
+        + struct.pack("!H", 0x8100)
+        + vlan_tci(pcp=3, dei=1, vid=200)
+        + struct.pack("!H", 0x0800)
+        + ip
+    )
 
 
 def build_dns_query() -> bytes:
@@ -110,6 +307,7 @@ def build_http2_headers() -> bytes:
     # (see http2.yaml's description re: HPACK).
     header_block = b"\x82\x86\x84\x01\x8c"  # arbitrary opaque bytes, not decoded
     return http2_frame(len(header_block), 0x1, 0x04, 1, header_block)
+
 
 def build_http2_headers_padded_priority() -> bytes:
     # PADDED (0x8) + PRIORITY (0x20) + END_HEADERS (0x4) set.
@@ -163,7 +361,8 @@ def smb2_header(
 
 def build_smb2_negotiate_request() -> bytes:
     dialects = [0x0202, 0x0210, 0x0300, 0x0302, 0x0311]
-    body = struct.pack("<H", len(dialects))  # dialect_count
+    body = struct.pack("<H", 36)  # body structure_size (MS-SMB2 request)
+    body += struct.pack("<H", len(dialects))  # dialect_count
     body += struct.pack("<H", 0x01)  # security_mode (signing_enabled)
     body += struct.pack("<H", 0)  # reserved
     body += struct.pack("<I", 0x00000001)  # capabilities (dfs)
@@ -175,7 +374,8 @@ def build_smb2_negotiate_request() -> bytes:
 
 def build_smb2_negotiate_response() -> bytes:
     security_buffer = b"\x60\x28\x06\x06"  # arbitrary opaque GSS token bytes
-    body = struct.pack("<H", 0x01)  # security_mode
+    body = struct.pack("<H", 65)  # body structure_size (MS-SMB2 response)
+    body += struct.pack("<H", 0x01)  # security_mode
     body += struct.pack("<H", 0x0311)  # dialect_revision: 3.1.1
     body += struct.pack("<H", 0)  # reserved/negotiate context count
     body += bytes(range(16, 32))  # server_guid
@@ -185,7 +385,8 @@ def build_smb2_negotiate_response() -> bytes:
     body += struct.pack("<I", 0x00800000)  # max_write_size
     body += struct.pack("<Q", 0)  # system_time
     body += struct.pack("<Q", 0)  # server_start_time
-    body += struct.pack("<H", 64 + 64)  # security_buffer_offset (informational only)
+    # Absolute offset from SMB2 header start to the security buffer (after fixed fields).
+    body += struct.pack("<H", 64 + 64)  # security_buffer_offset
     body += struct.pack("<H", len(security_buffer))  # security_buffer_length
     body += struct.pack("<I", 0)  # reserved2
     body += security_buffer
@@ -194,8 +395,9 @@ def build_smb2_negotiate_response() -> bytes:
 
 def build_smb2_tree_connect_request() -> bytes:
     path = "\\\\server\\share".encode("utf-16-le")
-    body = struct.pack("<H", 0)  # reserved/flags
-    body += struct.pack("<H", 64 + 8)  # path_offset (informational only)
+    body = struct.pack("<H", 9)  # body structure_size (MS-SMB2 TREE_CONNECT)
+    body += struct.pack("<H", 0)  # reserved/flags
+    body += struct.pack("<H", 64 + 8)  # path_offset (absolute from SMB2 header start)
     body += struct.pack("<H", len(path))  # path_length
     body += path
     return smb2_header(0x3, is_response=False, tree_id=0) + body
@@ -203,7 +405,20 @@ def build_smb2_tree_connect_request() -> bytes:
 
 FIXTURES = {
     "ethernet_ipv4_tcp.bin": build_ethernet_ipv4_tcp,
+    "ethernet_ipv4_tcp_options.bin": build_ethernet_ipv4_tcp_options,
     "ethernet_ipv4_udp.bin": build_ethernet_ipv4_udp,
+    "ethernet_ipv4_udp_dns.bin": build_ethernet_ipv4_udp_dns,
+    "ethernet_ipv4_tcp_smb.bin": build_ethernet_ipv4_tcp_smb,
+    "ethernet_ipv4_tcp_bad_checksum.bin": build_ethernet_ipv4_tcp_bad_checksum,
+    "ethernet_ipv6_udp.bin": build_ethernet_ipv6_udp,
+    "ethernet_arp_request.bin": build_ethernet_arp_request,
+    "ethernet_ipv4_udp_dhcp.bin": build_dhcp_discover,
+    "ethernet_ipv6_dhcpv6.bin": build_ethernet_ipv6_dhcpv6_solicit,
+    "ethernet_ipv4_icmp_echo.bin": build_ethernet_ipv4_icmp_echo,
+    "ethernet_ipv4_tcp_http.bin": build_ethernet_ipv4_tcp_http,
+    "ethernet_ipv4_tcp_tls.bin": build_ethernet_ipv4_tcp_tls,
+    "ethernet_vlan_ipv4_tcp.bin": build_ethernet_vlan_ipv4_tcp,
+    "ethernet_qinq_ipv4_udp.bin": build_ethernet_qinq_ipv4_udp,
     "tcp_only.bin": build_tcp_only,
     "udp_only.bin": build_udp_only,
     "dns_query.bin": build_dns_query,

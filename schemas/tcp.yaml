@@ -1,11 +1,13 @@
 protocol: TCP
 description: >
-  Transmission Control Protocol. Simplification: like `ipv4.yaml`, `data_offset` (header
-  length in 32-bit words) can't be turned into a byte count without multiplication, so TCP
-  options aren't parsed separately — `payload` is everything left in the frame after the
-  fixed 20-byte header. `checksum` validation needs the IPv4/IPv6 pseudo-header, which this
-  engine doesn't build yet (see `fathom-engine`'s `validate.pseudo_header` handling), so it
-  is decoded but not verified.
+  Transmission Control Protocol. `options` is sized from `data_offset` via
+  `length_scale` (offset is in 32-bit words: `offset * 4 - 20`); when
+  `data_offset` is 5 the field is empty. `payload` is everything left in the
+  segment after options. `checksum` is verified against the IPv4 pseudo-header
+  when reached from an enclosing IPv4 `protocol_ref`; standalone decode skips
+  verification. `payload` dispatches on either port: HTTP on 80, TLS on 443,
+  SMB2 on 445. HTTP/2 is not auto-dispatched because real cleartext h2 is rare
+  and TLS-recorded h2 needs a TLS payload dissector (not yet implemented).
 fields:
   - name: src_port
     type: u16
@@ -53,6 +55,16 @@ fields:
       pseudo_header: ipv4_tcp_udp
   - name: urgent_pointer
     type: u16
-  - name: payload
+  - name: options
     type: bytes
+    length: { length_ref: offset_flags.data_offset, length_scale: 4, length_adjust: -20 }
+  - name: payload
+    type: protocol_ref
     length: { bytes: until_end }
+    dispatch:
+      on: [src_port, dst_port]
+      map:
+        "80": http
+        "443": tls
+        "445": smb2
+      default: raw

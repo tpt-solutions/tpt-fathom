@@ -5,11 +5,12 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+readme = "../../README.md"
+rust-version.workspace = true
 keywords = ["pcap", "pcapng", "capture", "npcap"]
 categories = ["network-programming"]
 
 [dependencies]
-fathom-engine.workspace = true
 pcap-file = "3.0.0-rc1"
 pcap = { version = "2", features = ["capture-stream"] }
 thiserror.workspace = true

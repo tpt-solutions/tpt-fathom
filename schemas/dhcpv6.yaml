@@ -1,0 +1,33 @@
+protocol: DHCPv6
+description: >
+  DHCPv6 message header (RFC 8415). Decodes `msg_type` + 24-bit `transaction_id`; the
+  option list is opaque bytes until the end of the UDP payload (each option is
+  code:u16 + length:u16 + value with no single outer length or END sentinel, so walking
+  them needs a per-option structure not yet wired here — same shape as DHCP's TLV walk
+  but with 16-bit code/length). Reached from UDP ports 546/547 via `udp.yaml` dispatch;
+  standalone decode also works.
+fields:
+  - name: msg_type
+    type: enum
+    base_type: u8
+    values:
+      1: SOLICIT
+      2: ADVERTISE
+      3: REQUEST
+      4: CONFIRM
+      5: RENEW
+      6: REBIND
+      7: REPLY
+      8: RELEASE
+      9: DECLINE
+      10: RECONFIGURE
+      11: INFORMATION_REQUEST
+      12: RELAY_FORW
+      13: RELAY_REPL
+    default: Unknown
+  - name: transaction_id
+    type: bytes
+    length: { bytes: 3 }
+  - name: options
+    type: bytes
+    length: { bytes: until_end }

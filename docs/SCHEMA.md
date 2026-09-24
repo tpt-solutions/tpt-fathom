@@ -37,6 +37,9 @@ Fields are positioned two ways:
    most fields need.
 2. **Explicit** — a field may set `offset: { byte: N, bit: N }` (bit defaults to 0) to seek
    to an absolute position from the start of the *current* protocol frame before decoding.
+   `byte` may also be a runtime reference to an earlier integer field —
+   `offset: { byte: { field: some_offset_field } }` — for wire formats that address
+   trailing buffers by an absolute offset field (e.g. SMB2's `security_buffer_offset`).
    This is only needed for schemas describing unions/overlays or padding gaps; sequential
    layout should be preferred wherever the wire format allows it.
 
@@ -55,11 +58,25 @@ Every field has a `length` describing how much it consumes, in one of these form
 - `length_ref: <field-name>` may be combined with `length_adjust: N` (signed) when the wire
   length includes bytes not part of this field, e.g. `length_adjust: -20` when a
   "total length" includes a fixed 20-byte header this field's siblings already consumed.
+- `length_ref` may also be combined with `length_scale: N` (unsigned, default 1) when the
+  referenced value is in a larger unit than bytes — multiply first, then add
+  `length_adjust`. Example: IPv4 options sized from IHL (32-bit words):
+  `length: { length_ref: version_ihl.ihl, length_scale: 4, length_adjust: -20 }` yields
+  `ihl * 4 - 20` bytes (0 when IHL is 5). TCP options use the same pattern with
+  `data_offset`.
+- `until_ref: <field-name>` — consume bytes from the current cursor up to an absolute byte
+  offset (from the start of the *current* protocol frame) given by an earlier integer
+  field. Used when a field's end is an absolute position in the frame rather than a
+  relative count, e.g. IPv4 `payload` after variable-length `options`:
+  `length: { until_ref: total_length }` ends at byte `total_length` from the IPv4 header
+  start regardless of how many option bytes were consumed. The referenced field must
+  appear earlier and be an unsigned integer; the offset must fall within the current
+  frame and at or after the cursor (otherwise decode fails).
 
 Bounds checking is the engine's job at decode time, but the validator statically rejects
 schemas where these rules are violated:
 
-- A `length_ref` must name a field of an integer type that appears earlier in scope.
+- A `length_ref`/`until_ref` must name a field of an integer type that appears earlier in scope.
 - Fixed `bytes`/`bits` lengths must be > 0.
 - `bytes: until_end` may only be the last entry in its `fields` list.
 
@@ -72,7 +89,7 @@ Every field has `name` (unique within its enclosing `fields` list) and `type`:
 | `u8`/`u16`/`u32`/`u64` | Unsigned integer, given width            | `bits` (≤ width) or `bytes` (= width/8); omit `length` to default to the full width |
 | `i8`/`i16`/`i32`/`i64` | Signed integer (two's complement), given width | same as above |
 | `bytes`    | Opaque byte blob (hex-dumped, not further interpreted) | `bytes: N`, `bytes: until_end`, or `length_ref` |
-| `string`   | Text, decoded per `encoding:` (default `utf8`; `ascii` also supported) | `bytes: N` or `length_ref`; `null_terminated: true` may be set instead of a fixed length to read until a `0x00` byte |
+| `string`   | Text, decoded per `encoding:` (default `utf8`; `ascii`, `utf16_le`, `utf16_be` also supported) | `bytes: N` or `length_ref`; `null_terminated: true` may be set instead of a fixed length to read until a `0x00` byte (or `0x0000` code unit for UTF-16) |
 | `enum`     | Integer with named values (see Enums)               | as the underlying integer type |
 | `flags`    | Bitfield with named single/multi-bit flags (see Bitfields) | `bits: N` or `bytes: N` |
 | `struct`   | Nested group of sub-fields, decoded in place (see Nested structs) | implicit — sum of children |
@@ -169,6 +186,15 @@ in any enclosing scope for `length_ref`/conditions.
 - `until: end_of_field` — repeat until the array's own enclosing length (`length`/`length_ref`
   on the `array` field itself) is exhausted; used for TLV option lists of unknown count but
   known total length (e.g. IPv4/TCP options).
+- `stop_when: { field: <local-name>, equals|not_equals: <literal> }` (alone, no `until`) —
+  repeat until an element matches, *including* that element, or the frame ends. Used for
+  self-delimiting sequences with no up-front count or total length (e.g. DNS label runs
+  terminated by a zero-length root label).
+
+`until: end_of_field` may be combined with `stop_when` to stop early on a sentinel within a
+declared total length (e.g. DHCP options: walk until code `END`, treat any remaining bytes
+of the declared length as pad). `stop_when.field` names a **local** field of the array's
+element (not a schema-root path); the matching element is included in the output.
 
 An `array` field must set its own `length` (`bytes: N` or `length_ref`) whenever
 `repeat.until: end_of_field` is used, so the engine knows where to stop.
@@ -188,7 +214,9 @@ holds; otherwise it's skipped entirely and consumes zero bytes.
 ```
 
 `field` is a dotted path to an earlier field (dotting into `struct`/enum names as needed);
-`equals` compares against a literal (bool, int, or enum display name).
+`equals` (or `not_equals`) compares against a literal (bool, int, or enum display name).
+Inside an array element, `stop_when` names a local subfield of the element struct rather
+than a schema-root path.
 
 **`variant:`** — picks one of several named shapes based on an earlier field, used for
 e.g. "next header" dispatch within a single schema (contrast with `protocol_ref`, which
@@ -220,9 +248,10 @@ enabling e.g. Ethernet → IPv4 → TCP → HTTP layering without one giant sche
 ```yaml
 - name: payload
   type: protocol_ref
-  length: bytes: until_end
+  length: { bytes: until_end }
   dispatch:
-    on: ether_type          # earlier field (typically an enum) selecting the child schema
+    on: ether_type          # earlier field — or a list, probed in order:
+    # on: [src_port, dst_port]   # first field whose value hits `map` wins
     map:
       IPv4: ipv4             # value -> schema name (resolved by the engine's schema registry)
       IPv6: ipv6
@@ -230,12 +259,18 @@ enabling e.g. Ethernet → IPv4 → TCP → HTTP layering without one giant sche
     default: raw             # schema to use if no case matches (e.g. a schema that just stores bytes); "unknown" is reserved to mean "store raw bytes, no further dissection" if `default` is omitted entirely
 ```
 
+`on` may be a single field name or a YAML list of field names. Each entry is probed in
+order against `map` (enum fields key by display name; integer fields key by decimal
+string, e.g. `"53"`). The first match wins; if none match, `default` applies. This is how
+a TCP/UDP payload can dispatch on either direction's port.
+
 `dispatch.map` values are logical schema names (matching another schema file's top-level
 `protocol:` field, lowercased), not file paths — resolution happens in the engine's schema
 registry at decode time, not in `fathom-schema`. The validator only checks structural
-well-formedness (`on` refers to an earlier field, `map` is non-empty); it cannot check that
-referenced schema names exist, since that depends on which other schemas are loaded
-alongside this one.
+well-formedness (`on` entries refer to earlier integer/enum fields, `map` is non-empty);
+it cannot check that referenced schema names exist, since that depends on which other
+schemas are loaded alongside this one. A map value that isn't in the registry decodes as
+raw bytes with a `(unregistered)` hint rather than failing the whole frame.
 
 ### Checksum / validation fields
 
@@ -244,6 +279,7 @@ alongside this one.
   type: u16
   validate:
     algorithm: internet_checksum   # or "crc32", or "none" (default)
+    allow_zero_checksum: true      # optional: all-zero field means "not computed" (UDP/IPv4)
     over:
       from: { field: version_ihl }   # inclusive start, by field name
       to: { field: checksum, exclusive: true }  # inclusive end, or exclusive of the named field
@@ -253,8 +289,27 @@ alongside this one.
 A `validate` block doesn't change how the field itself is decoded (it's still a plain
 integer field); it tells the engine how to independently recompute and compare a checksum
 over a byte range of the frame, and to surface a pass/fail alongside the decoded value.
-`algorithm` and `pseudo_header` are open-ended names interpreted by the engine; the
-validator only checks that `from`/`to` refer to fields in scope.
+
+Supported `algorithm` values today: `internet_checksum` (one's complement, RFC 1071) and
+`crc32` (IEEE reflected). `none` (or omitting `algorithm`) disables validation.
+
+Supported `pseudo_header` recipes: `ipv4_tcp_udp` — builds the 12-byte IPv4 pseudo-header
+from enclosing-layer fields named `src_addr`, `dst_addr` (4 bytes each) and `protocol`
+(integer/enum) that must be in scope via a parent `protocol_ref` context. When those
+fields aren't available (transport schema decoded standalone), the engine reports no
+checksum result rather than a false failure.
+
+`allow_zero_checksum: true` treats an all-zero checksum field as valid-skip (UDP over
+IPv4, RFC 768) instead of comparing it.
+
+When the checksum field itself lies inside the `over` range (ICMP-style: the checksum
+covers the entire message including its own bytes), the engine zeroes those bytes before
+recomputing so the field doesn't contribute to its own value. Schemas that exclude the
+field via `to: { exclusive: true }` (IPv4/TCP/UDP header checksums) are unaffected.
+
+`from`/`to` must refer to fields in scope within the current schema; the validator checks
+that. `algorithm` and `pseudo_header` are engine-interpreted names — unknown names yield
+no checksum result (not a decode error).
 
 ## Full example
 
@@ -311,16 +366,12 @@ fields:
     type: bytes
     length: { bytes: 4 }
   - name: options
-    type: array
-    length: { length_ref: version_ihl.ihl, length_adjust: -20 }  # (ihl*4 - 20 in real units; illustrative)
-    element:
-      type: struct
-      fields: [...]
-    repeat:
-      until: end_of_field
+    type: bytes
+    length: { length_ref: version_ihl.ihl, length_scale: 4, length_adjust: -20 }
+    # ihl * 4 - 20 bytes (0 when IHL is 5); opaque TLV content for now
   - name: payload
     type: protocol_ref
-    length: { length_ref: total_length, length_adjust: -20 }
+    length: { until_ref: total_length }
     dispatch:
       on: protocol
       map:
@@ -335,9 +386,10 @@ fields:
 `fathom-schema` rejects a schema (with a specific error, not a panic) for:
 
 - Duplicate field names within the same scope.
-- `length_ref`/`count_ref`/`when.field`/`variant.on`/checksum `from`/`to` naming a field
-  that doesn't exist, isn't in scope (declared later, or in a sibling branch), or isn't an
-  integer/enum type where one is required.
+- `length_ref`/`until_ref`/`count_ref`/`when.field`/`variant.on`/checksum `from`/`to`/runtime
+  `offset.byte.field` naming a field that doesn't exist, isn't in scope (declared later, or
+  in a sibling branch), or isn't an integer/enum type where one is required.
+- `stop_when.field` on an array element that doesn't name a local subfield of a struct element.
 - Zero-length fixed `bits`/`bytes`.
 - `bytes: until_end` anywhere but the last field of its `fields` list.
 - Overlapping or out-of-range bit ranges within a `flags` field.
@@ -379,37 +431,35 @@ containing both `security_buffer_length` and a later `security_buffer` that need
 Writing `schemas/http2.yaml` and `schemas/smb.yaml` (Phase 6) confirmed the format can
 express fixed and simple variable-length binary layouts well, including per-message-type
 branching (`variant`) and bidirectional (request/response) shape differences within one
-`variant` case (via per-field `when:` gates on a shared discriminant like a flags bit). It
-also surfaced gaps that are out of scope for now — documented here rather than worked
-around, following the same pattern `dns.yaml`/`ipv4.yaml`/`tcp.yaml` already use for their
-own simplifications:
+`variant` case (via per-field `when:` gates on a shared discriminant like a flags bit).
+Several gaps those schemas surfaced have since been closed — UTF-16 string encoding
+(`utf16_le`/`utf16_be`, used by `smb.yaml` paths), runtime `offset:` field references
+(`offset: { byte: { field: ... } }`, used for SMB2 trailing buffers), and value-driven /
+sentinel-terminated array repeat (`stop_when`, used by DHCP option walking and DNS label
+runs). What remains out of scope for now — documented rather than worked around, following
+the same pattern `ipv4.yaml`/`tcp.yaml` already use for their own simplifications:
 
-- **No runtime-condition ("linked list" or "keep going until a value says stop") repeat.**
-  `array.repeat` only supports `count`, `count_ref`, and `until: end_of_field`, all of which
-  need the total extent known *before* decoding starts. This is enough for TLV-style option
-  lists (IPv4/TCP options, HTTP/2 SETTINGS) but not for: multiple HTTP/2 frames packed
-  back-to-back in one buffer (no separate "frame count" up front), or SMB2 compound requests
-  chained via each header's `next_command` field (a runtime offset to the next message, i.e.
-  a linked list). Both `http2.yaml` and `smb.yaml` are scoped to decoding exactly one
-  frame/message per `decode()` call as a result — see each schema's `description`.
+- **No multi-message / linked-list repeat.** `array.repeat` still has no construct driven by
+  a runtime chain pointer: multiple HTTP/2 frames packed back-to-back in one buffer (no
+  separate "frame count" up front), SMB2 compound requests chained via each header's
+  `next_command` field (a runtime offset to the next message), and similar linked layouts
+  still need one `decode()` call per message. Both `http2.yaml` and `smb.yaml` are scoped to
+  decoding exactly one frame/message per `decode()` call as a result — see each schema's
+  `description`. IPv4/TCP option *content* walking (EOL/NOP short-circuit + length-prefixed
+  options) remains opaque bytes; the option *byte count* is expressible via `length_scale`,
+  and walking individual options is now expressible with `stop_when` but not yet wired.
 - **No support for self-describing variable-length encodings** (a value whose own bytes
   determine how many more bytes follow, with no separate length field) — needed for HPACK's
   prefix-coded integers/strings used in HTTP/2's HEADERS/PUSH_PROMISE/CONTINUATION header
   blocks. `http2.yaml` stores these as an opaque `header_block_fragment` byte blob rather
-  than attempting to decompress them, the same way `dns.yaml` leaves compressed
-  label/pointer sequences undissected.
+  than attempting to decompress them.
 - **No stateful/cross-message decode.** `fathom-engine::decode()` is one-shot: a fresh
   `BitCursor`/`Ctx` per call, nothing carried between calls. This rules out HPACK's dynamic
   header table (state shared across all HEADERS/CONTINUATION frames on a connection), SMB2
   session/tree/credit bookkeeping, and TCP-segment reassembly in general — none of these are
   schema-format gaps so much as a different, currently nonexistent decode API
   (`fathom-engine`, not `fathom-schema`, would need to grow a persistent session object).
-- **`offset:` is a load-time constant, not a runtime field reference.** SMB2 addresses its
-  variable-length trailing buffers (e.g. NEGOTIATE's security blob) by an absolute byte
-  offset field on the wire, but a schema's own `offset: { byte: N }` only accepts a literal
-  `N`, not `byte: { field: some_offset_field }`. `smb.yaml` works around this by decoding
-  buffers via `length_ref` assuming they immediately follow the fixed fields (true for
-  conforming implementations, not guaranteed by the wire format itself).
-- **No UTF-16 string encoding.** `string` only supports `utf8`/`ascii`. SMB2 names/paths are
-  UTF-16LE on the wire; `smb.yaml` exposes them as opaque `bytes` instead (consumers can
-  decode UTF-16LE themselves, as the integration tests do).
+- **DNS compression pointers are not followed.** Label bytes with the top two bits set
+  (`0xC0+`) encode a back-reference into earlier message bytes rather than a literal length;
+  `dns.yaml` does not resolve them (documented in its `description`). Uncompressed names
+  decode correctly.

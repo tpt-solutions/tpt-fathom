@@ -1,38 +1,11 @@
 //! Bundled schemas used to dissect every frame, and a helper to summarize the resulting
 //! protocol chain (e.g. "Ethernet > IPv4 > TCP") for display in the packet list.
+//!
+//! Registry construction lives in `fathom-bundled` so CLI and GUI cannot drift apart.
 
-use fathom_engine::{DecodedField, FieldValue, SchemaRegistry};
-use fathom_schema::Schema;
+use fathom_engine::{DecodedField, FieldValue};
 
-fn load_embedded(name: &str, yaml: &str) -> Schema {
-    fathom_schema::load_str(yaml)
-        .unwrap_or_else(|e| panic!("bundled {name}.yaml must be a valid schema: {e}"))
-}
-
-pub fn ethernet_schema() -> Schema {
-    load_embedded("ethernet", include_str!("../../../schemas/ethernet.yaml"))
-}
-
-pub fn dispatch_registry() -> SchemaRegistry {
-    let mut registry = SchemaRegistry::new();
-    registry.insert(load_embedded(
-        "ipv4",
-        include_str!("../../../schemas/ipv4.yaml"),
-    ));
-    registry.insert(load_embedded(
-        "tcp",
-        include_str!("../../../schemas/tcp.yaml"),
-    ));
-    registry.insert(load_embedded(
-        "udp",
-        include_str!("../../../schemas/udp.yaml"),
-    ));
-    registry.insert(load_embedded(
-        "dns",
-        include_str!("../../../schemas/dns.yaml"),
-    ));
-    registry
-}
+pub use fathom_bundled::{dispatch_registry, ethernet_schema};
 
 /// Walks the decoded tree following `protocol_ref` links to build a human-readable summary of
 /// the protocol stack, e.g. `["Ethernet", "IPv4", "TCP"]`.

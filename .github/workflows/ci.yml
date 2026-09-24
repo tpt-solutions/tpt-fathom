@@ -10,20 +10,54 @@ env:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      - name: Install libpcap (for fathom-capture's `pcap` crate)
+
+      - name: Install libpcap (Linux)
+        if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libpcap-dev
+
+      - name: Fetch Npcap SDK (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./tools/fetch-npcap-sdk.ps1
+
       - name: Check formatting
         run: cargo fmt --all -- --check
+
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+
       - name: Build
         run: cargo build --workspace --all-targets
+
       - name: Test
         run: cargo test --workspace
+
+      - name: Fixture drift check
+        if: runner.os == 'Linux'
+        run: |
+          python3 tests/fixtures/gen_fixtures.py
+          python3 tests/fixtures/gen_pcap_fixture.py
+          python3 tests/fixtures/gen_pcapng_fixture.py
+          git diff --exit-code -- tests/fixtures/
+
+      - name: Doc smoke test
+        run: cargo doc --workspace --no-deps
+
+      - name: Fuzz corpus smoke (regenerate + CLI decode)
+        if: runner.os == 'Linux'
+        run: |
+          python3 tools/fuzz/fuzz_gen.py
+          cargo run -p fathom-cli -- tools/fuzz/fuzz_corpus.pcap > /dev/null
+          cargo run -p fathom-cli -- tools/fuzz/fuzz_corpus.pcap --json > /tmp/fuzz_out.json
+          python3 -c "import json; json.load(open('/tmp/fuzz_out.json', encoding='utf-8'))"

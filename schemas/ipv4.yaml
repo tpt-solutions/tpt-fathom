@@ -1,11 +1,10 @@
 protocol: IPv4
 description: >
-  Internet Protocol version 4. Simplification: the Declarative Schema format has no
-  multiplication operator, so a dynamic `options` length (IHL is in 32-bit words) can't be
-  derived from `total_length`/`length_ref` alone. This schema therefore does not parse
-  `options` separately from the payload when IHL > 5 — `payload` is simply
-  `total_length - 20` bytes handed to the next dissector. Well-formed packets without
-  options (the overwhelming majority) decode fully correctly.
+  Internet Protocol version 4. `options` is sized from IHL via `length_scale`
+  (IHL is in 32-bit words: `ihl * 4 - 20`); when IHL is 5 the field is empty.
+  `payload` ends at the absolute offset `total_length` (`until_ref`) so it tracks
+  the header size after variable-length options. Options content is opaque bytes
+  (individual TLV option walking is expressible with `stop_when` but not yet wired).
 fields:
   - name: version_ihl
     type: flags
@@ -55,12 +54,16 @@ fields:
   - name: dst_addr
     type: bytes
     length: { bytes: 4 }
+  - name: options
+    type: bytes
+    length: { length_ref: version_ihl.ihl, length_scale: 4, length_adjust: -20 }
   - name: payload
     type: protocol_ref
-    length: { length_ref: total_length, length_adjust: -20 }
+    length: { until_ref: total_length }
     dispatch:
       on: protocol
       map:
+        ICMP: icmp
         TCP: tcp
         UDP: udp
       default: raw

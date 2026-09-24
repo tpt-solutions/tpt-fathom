@@ -32,7 +32,7 @@ impl<'a> BitCursor<'a> {
     }
 
     pub fn is_byte_aligned(&self) -> bool {
-        self.bit_pos.is_multiple_of(8)
+        self.bit_pos % 8 == 0
     }
 
     /// Seek to an absolute bit position within this frame (used by explicit `offset:`).

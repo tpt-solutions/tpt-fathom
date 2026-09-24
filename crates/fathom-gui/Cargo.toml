@@ -1,16 +1,21 @@
 [package]
 name = "fathom-gui"
+description = "egui desktop viewer for TPT Fathom: packet list, hex dump, and field-tree detail"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
 
 [dependencies]
 fathom-schema.workspace = true
 fathom-engine.workspace = true
 fathom-capture.workspace = true
+fathom-bundled.workspace = true
 tokio.workspace = true
 futures.workspace = true
 eframe = "0.35"
 egui = "0.35"
 egui_extras = "0.35"
 rfd = "0.17"
+serde_json.workspace = true

@@ -52,8 +52,8 @@ fn as_enum_name(f: &DecodedField) -> &str {
 
 fn as_bytes_hex(f: &DecodedField) -> &str {
     match &f.value {
-        FieldValue::Bytes { hex } => hex,
-        other => panic!("expected bytes, got {other:?}"),
+        FieldValue::Bytes { hex } | FieldValue::Raw { hex, .. } => hex,
+        other => panic!("expected bytes/raw, got {other:?}"),
     }
 }
 
@@ -199,6 +199,13 @@ fn decodes_http2_rst_stream_frame() {
     assert_eq!(as_enum_name(field(body, "error_code")), "CANCEL");
 }
 
+fn as_string(f: &DecodedField) -> &str {
+    match &f.value {
+        FieldValue::String { value } => value,
+        other => panic!("expected string, got {other:?}"),
+    }
+}
+
 #[test]
 fn decodes_smb2_negotiate_request() {
     let smb = schema("smb");
@@ -215,6 +222,7 @@ fn decodes_smb2_negotiate_request() {
 
     let (case, body) = as_variant(field(&msg, "body"));
     assert_eq!(case, "NEGOTIATE");
+    assert_eq!(as_uint(field(body, "body_structure_size")), 36);
     assert_eq!(as_uint(field(body, "dialect_count")), 5);
     // response-only fields must not be present on the request path.
     assert!(try_field(body, "dialect_revision").is_none());
@@ -240,10 +248,12 @@ fn decodes_smb2_negotiate_response() {
 
     let (case, body) = as_variant(field(&msg, "body"));
     assert_eq!(case, "NEGOTIATE");
+    assert_eq!(as_uint(field(body, "body_structure_size")), 65);
     assert_eq!(as_enum_name(field(body, "dialect_revision")), "3.1.1");
     // request-only fields must not be present on the response path.
     assert!(try_field(body, "dialect_count").is_none());
     assert!(try_field(body, "dialects").is_none());
+    assert_eq!(as_uint(field(body, "security_buffer_offset")), 128);
     assert_eq!(as_uint(field(body, "security_buffer_length")), 4);
     assert_eq!(
         as_bytes_hex(field(body, "security_buffer")),
@@ -262,19 +272,7 @@ fn decodes_smb2_tree_connect_request() {
 
     let (case, body) = as_variant(field(&msg, "body"));
     assert_eq!(case, "TREE_CONNECT");
-    let path_bytes_hex = as_bytes_hex(field(body, "path"));
-    let path_bytes = (0..path_bytes_hex.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&path_bytes_hex[i..i + 2], 16).unwrap())
-        .collect::<Vec<u8>>();
-    let path = utf16le_lossy(&path_bytes);
-    assert_eq!(path, "\\\\server\\share");
-}
-
-fn utf16le_lossy(bytes: &[u8]) -> String {
-    let units: Vec<u16> = bytes
-        .chunks_exact(2)
-        .map(|c| u16::from_le_bytes([c[0], c[1]]))
-        .collect();
-    String::from_utf16_lossy(&units)
+    assert_eq!(as_uint(field(body, "body_structure_size")), 9);
+    assert_eq!(as_uint(field(body, "path_offset")), 72);
+    assert_eq!(as_string(field(body, "path")), "\\\\server\\share");
 }

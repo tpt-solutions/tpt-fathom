@@ -11,6 +11,11 @@ wraps `ethernet_ipv4_tcp.bin` and `ethernet_ipv4_udp.bin` in pcap record headers
 `fathom-cli`'s integration tests (`../../crates/fathom-cli/tests/cli.rs`) to exercise the
 file-reading path end-to-end.
 
-Regenerate with `python3 gen_fixtures.py` (or `/c/Python313/python gen_fixtures.py` on
-Windows if `python3` isn't on `PATH`) after changing the shape of any schema in `schemas/`,
-then `python3 gen_pcap_fixture.py` to rebuild `sample.pcap` from the updated frame bytes.
+Regenerate with `py -3 gen_fixtures.py` (Windows; plain `python3` may be a WindowsApps
+stub) after changing the shape of any schema in `schemas/`, then `py -3
+gen_pcap_fixture.py` to rebuild `sample.pcap` from the updated frame bytes.
+
+Current frames cover: Ethernet/IPv4 TCP (incl. HTTP, TLS, SMB, bad-checksum), IPv4 UDP
+(plain + DNS + DHCP), IPv6 UDP + DHCPv6, ARP request, IPv4 ICMP echo, 802.1Q VLAN and
+QinQ, standalone TCP/UDP/DNS, HTTP/2 frame types, and SMB2 negotiate/tree-connect
+messages.

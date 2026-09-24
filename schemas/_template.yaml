@@ -1,0 +1,63 @@
+# Minimal Declarative Schema template — copy to schemas/<name>.yaml and edit.
+# Spec: docs/SCHEMA.md. Validate: cargo test -p fathom-integration-tests (or load via CLI).
+#
+# Checklist for a new protocol:
+#   1. Unique top-level `protocol:` name (dispatch keys use its lowercased form).
+#   2. Document deliberate simplifications in `description:`.
+#   3. Fixture builder in tests/fixtures/gen_fixtures.py + integration test.
+#   4. If reachable from Ethernet: register in the shared bundled registry + parent dispatch.map.
+
+protocol: Example
+description: >
+  One-line description of the wire format and any known simplifications.
+# endianness: little   # default is big (network order); override per-schema or per-field
+fields:
+  # Sequential fields need no offset — they follow the previous field.
+  - name: version
+    type: u8
+    # length omitted → full width for integer types; or: length: { bits: 4 } for bitfields
+
+  - name: type
+    type: enum
+    base_type: u8
+    values:
+      0x01: Request
+      0x02: Response
+    default: Unknown
+
+  - name: length
+    type: u16
+    # Variable-sized sibling/payload can reference this:
+    # length_ref targets must appear earlier in the same (or enclosing) fields list.
+
+  - name: flags
+    type: flags
+    length: { bytes: 1 }
+    bits:
+      - name: reserved
+        bits: [1, 7]
+      - name: more
+        bit: 0
+
+  # Hand remaining bytes to another schema (requires that schema in the runtime registry):
+  # - name: payload
+  #   type: protocol_ref
+  #   length: { length_ref: length }
+  #   dispatch:
+  #     on: type                 # or on: [src_port, dst_port] for either-direction port match
+  #     map:
+  #       Request: child_protocol
+  #     default: raw
+
+  - name: payload
+    type: bytes
+    length: { bytes: until_end }   # must be the last field in its list
+
+  # Checksum example (range-based; no pseudo-header):
+  # - name: checksum
+  #   type: u16
+  #   validate:
+  #     algorithm: internet_checksum
+  #     over:
+  #       from: { field: version }
+  #       to: { field: checksum, exclusive: true }

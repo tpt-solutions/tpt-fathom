@@ -1,11 +1,13 @@
 protocol: DNS
 description: >
-  Domain Name System message header. Simplification: question/answer/authority/additional
-  records use length-prefixed label sequences (and compression pointers back into earlier
-  message bytes), which needs a sentinel-terminated repeat the Declarative Schema format
-  doesn't have yet (`array.repeat` only supports `count`/`count_ref`/`until: end_of_field`,
-  all length-driven, not value-driven). This schema decodes the fixed 12-byte header and
-  exposes the record section as opaque `body` bytes rather than parsing names/records.
+  Domain Name System message header and record sections (RFC 1035). Question/answer/
+  authority/additional counts drive their respective arrays; each record starts with a
+  length-prefixed label sequence terminated by a zero-length root label (`stop_when` on
+  `label_length == 0`). Simplification: compression pointers (label bytes with the top two
+  bits set, 0xC0+) are not followed — such a label is misread as a long literal and will
+  typically fail bounds checks; messages without compression decode correctly. RDATA is
+  exposed as opaque bytes (its shape depends on RR type). Reached from UDP/TCP port 53 via
+  `udp.yaml`/`tcp.yaml` dispatch; standalone decode also works.
 fields:
   - name: transaction_id
     type: u16
@@ -37,6 +39,192 @@ fields:
     type: u16
   - name: additional_count
     type: u16
-  - name: body
-    type: bytes
-    length: { bytes: until_end }
+  - name: questions
+    type: array
+    element:
+      type: struct
+      fields:
+        - name: name
+          type: array
+          element:
+            type: struct
+            fields:
+              - name: label_length
+                type: u8
+              - name: label
+                type: string
+                encoding: ascii
+                length: { length_ref: questions.element.name.element.label_length }
+          repeat:
+            stop_when: { field: label_length, equals: 0 }
+        - name: qtype
+          type: enum
+          base_type: u16
+          values:
+            0x0001: A
+            0x0002: NS
+            0x0005: CNAME
+            0x0006: SOA
+            0x000c: PTR
+            0x000f: MX
+            0x0010: TXT
+            0x001c: AAAA
+          default: Unknown
+        - name: qclass
+          type: enum
+          base_type: u16
+          values:
+            0x0001: IN
+            0x0003: CH
+            0x0004: HS
+            0x00ff: ANY
+          default: Unknown
+    repeat:
+      count_ref: question_count
+  - name: answers
+    type: array
+    element:
+      type: struct
+      fields:
+        - name: name
+          type: array
+          element:
+            type: struct
+            fields:
+              - name: label_length
+                type: u8
+              - name: label
+                type: string
+                encoding: ascii
+                length: { length_ref: answers.element.name.element.label_length }
+          repeat:
+            stop_when: { field: label_length, equals: 0 }
+        - name: rr_type
+          type: enum
+          base_type: u16
+          values:
+            0x0001: A
+            0x0002: NS
+            0x0005: CNAME
+            0x0006: SOA
+            0x000c: PTR
+            0x000f: MX
+            0x0010: TXT
+            0x001c: AAAA
+          default: Unknown
+        - name: rr_class
+          type: enum
+          base_type: u16
+          values:
+            0x0001: IN
+            0x0003: CH
+            0x0004: HS
+            0x00ff: ANY
+          default: Unknown
+        - name: ttl
+          type: u32
+        - name: rdlength
+          type: u16
+        - name: rdata
+          type: bytes
+          length: { length_ref: answers.element.rdlength }
+    repeat:
+      count_ref: answer_count
+  - name: authority
+    type: array
+    element:
+      type: struct
+      fields:
+        - name: name
+          type: array
+          element:
+            type: struct
+            fields:
+              - name: label_length
+                type: u8
+              - name: label
+                type: string
+                encoding: ascii
+                length: { length_ref: authority.element.name.element.label_length }
+          repeat:
+            stop_when: { field: label_length, equals: 0 }
+        - name: rr_type
+          type: enum
+          base_type: u16
+          values:
+            0x0001: A
+            0x0002: NS
+            0x0005: CNAME
+            0x0006: SOA
+            0x000c: PTR
+            0x000f: MX
+            0x0010: TXT
+            0x001c: AAAA
+          default: Unknown
+        - name: rr_class
+          type: enum
+          base_type: u16
+          values:
+            0x0001: IN
+            0x0003: CH
+            0x0004: HS
+            0x00ff: ANY
+          default: Unknown
+        - name: ttl
+          type: u32
+        - name: rdlength
+          type: u16
+        - name: rdata
+          type: bytes
+          length: { length_ref: authority.element.rdlength }
+    repeat:
+      count_ref: authority_count
+  - name: additional
+    type: array
+    element:
+      type: struct
+      fields:
+        - name: name
+          type: array
+          element:
+            type: struct
+            fields:
+              - name: label_length
+                type: u8
+              - name: label
+                type: string
+                encoding: ascii
+                length: { length_ref: additional.element.name.element.label_length }
+          repeat:
+            stop_when: { field: label_length, equals: 0 }
+        - name: rr_type
+          type: enum
+          base_type: u16
+          values:
+            0x0001: A
+            0x0002: NS
+            0x0005: CNAME
+            0x0006: SOA
+            0x000c: PTR
+            0x000f: MX
+            0x0010: TXT
+            0x001c: AAAA
+          default: Unknown
+        - name: rr_class
+          type: enum
+          base_type: u16
+          values:
+            0x0001: IN
+            0x0003: CH
+            0x0004: HS
+            0x00ff: ANY
+          default: Unknown
+        - name: ttl
+          type: u32
+        - name: rdlength
+          type: u16
+        - name: rdata
+          type: bytes
+          length: { length_ref: additional.element.rdlength }
+    repeat:
+      count_ref: additional_count
