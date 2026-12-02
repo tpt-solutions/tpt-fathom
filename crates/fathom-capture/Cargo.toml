@@ -22,7 +22,7 @@ futures.workspace = true
 # live.rs). Without this check, calling into `pcap` with Npcap not installed hits the
 # linker's default delay-load failure hook, which raises an unhandled SEH exception and
 # hard-crashes the process instead of returning a normal error.
-libloading = "0.8"
+libloading = "0.9"
 
 # `pcap` links against libpcap (Linux/macOS) or the Npcap SDK's wpcap.lib/Packet.lib
 # (Windows, see vendor/README.md + tools/fetch-npcap-sdk.ps1) at build time. Actually running
